@@ -86,8 +86,11 @@ func (r *Ring) GetTokenRangesForInstance(instanceID string) (TokenRanges, error)
 
 	// 1 range (2 values) per token + one additional if we need to split the rollover range.
 	ranges := make(TokenRanges, 0, 2*(len(instance.Tokens)+1))
-	// non-zero value means we're now looking for start of the range. Zero value means we're looking for next end of range (ie. token owned by this instance).
+	// If hasRangeEnd is true, we're now looking for start of the range that ends with rangeEnd.
+	// Otherwise we're looking for next end of range (ie. token owned by this instance).
+	// A separate flag is needed because 0 is a valid range end (for token 1).
 	rangeEnd := uint32(0)
+	hasRangeEnd := false
 
 	// if this instance claimed the first token, it owns the wrap-around range, which we'll break into two separate ranges
 	firstToken := subringTokens[0]
@@ -100,6 +103,7 @@ func (r *Ring) GetTokenRangesForInstance(instanceID string) (TokenRanges, error)
 	if firstTokenInfo.InstanceID == instanceID {
 		// we'll start by looking for the beginning of the range that ends with math.MaxUint32
 		rangeEnd = math.MaxUint32
+		hasRangeEnd = true
 	}
 
 	// walk the ring backwards, alternating looking for ends and starts of ranges
@@ -111,16 +115,17 @@ func (r *Ring) GetTokenRangesForInstance(instanceID string) (TokenRanges, error)
 			return nil, ErrInconsistentTokensInfo
 		}
 
-		if rangeEnd == 0 {
+		if !hasRangeEnd {
 			// we're looking for the end of the next range
 			if info.InstanceID == instanceID {
 				rangeEnd = token - 1
+				hasRangeEnd = true
 			}
 		} else {
 			// we have a range end, and are looking for the start of the range
 			if info.InstanceID != instanceID {
 				ranges = append(ranges, rangeEnd, token)
-				rangeEnd = 0
+				hasRangeEnd = false
 			}
 		}
 	}
@@ -134,7 +139,7 @@ func (r *Ring) GetTokenRangesForInstance(instanceID string) (TokenRanges, error)
 	//   - if we do, add the range of [0, token-1]
 	//     - BUT, if the token itself is 0, do nothing, because we don't own the tokens themselves (we should be covered by the already added range that ends with MaxUint32)
 
-	if rangeEnd == 0 {
+	if !hasRangeEnd {
 		if firstTokenInfo.InstanceID == instanceID && firstToken != 0 {
 			ranges = append(ranges, firstToken-1, 0)
 		}

@@ -637,7 +637,7 @@ func TestPartitionInstanceLifecycler_UpdateExistingPartitionTokenScheme(t *testi
 
 func derivedTokensLifecyclerConfig(partitionID int32, derived bool) PartitionInstanceLifecyclerConfig {
 	cfg := createTestPartitionInstanceLifecyclerConfig(partitionID, "instance-1")
-	cfg.CreatePartitionsWithDerivedTokens = derived
+	cfg.UseDerivedTokens = derived
 	// Partitions 0-7 can be created with derived tokens.
 	cfg.MaxDerivedTokenPartitions = 8
 	return cfg

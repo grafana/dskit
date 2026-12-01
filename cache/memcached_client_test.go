@@ -111,8 +111,7 @@ func TestMemcachedClient_GetMulti(t *testing.T) {
 	t.Run("no allocator", func(t *testing.T) {
 		client, backend, err := setupDefaultMemcachedClient()
 		require.NoError(t, err)
-		client.SetAsync("foo", []byte("bar"), 10*time.Second)
-		require.NoError(t, client.wait())
+		require.NoError(t, client.Set(t.Context(), "foo", []byte("bar"), 10*time.Second))
 
 		ctx := context.Background()
 		res := client.GetMulti(ctx, []string{"foo"})
@@ -123,8 +122,7 @@ func TestMemcachedClient_GetMulti(t *testing.T) {
 	t.Run("with allocator", func(t *testing.T) {
 		client, backend, err := setupDefaultMemcachedClient()
 		require.NoError(t, err)
-		client.SetAsync("foo", []byte("bar"), 10*time.Second)
-		require.NoError(t, client.wait())
+		require.NoError(t, client.Set(t.Context(), "foo", []byte("bar"), 10*time.Second))
 
 		res := client.GetMulti(context.Background(), []string{"foo"}, WithAllocator(&nopAllocator{}))
 		require.Equal(t, map[string][]byte{"foo": []byte("bar")}, res)
@@ -237,8 +235,7 @@ func TestMemcachedClient_Increment(t *testing.T) {
 	key := "foo"
 	initialValue := []byte("2")
 
-	client.SetAsync(key, initialValue, 10*time.Second)
-	require.NoError(t, client.wait())
+	require.NoError(t, client.Set(t.Context(), key, initialValue, 10*time.Second))
 
 	incrementedValue, err := client.Increment(context.Background(), key, 1)
 	require.NoError(t, err)
@@ -252,8 +249,7 @@ func TestMemcachedClient_Decrement(t *testing.T) {
 	key := "foo"
 	initialValue := []byte("2")
 
-	client.SetAsync(key, initialValue, 10*time.Second)
-	require.NoError(t, client.wait())
+	require.NoError(t, client.Set(t.Context(), key, initialValue, 10*time.Second))
 
 	incrementedValue, err := client.Decrement(context.Background(), key, 1)
 	require.NoError(t, err)
@@ -268,8 +264,7 @@ func TestMemcachedClient_Touch(t *testing.T) {
 	value := []byte("bar")
 	expiration := 10 * time.Second
 
-	client.SetAsync(key, value, expiration)
-	require.NoError(t, client.wait())
+	require.NoError(t, client.Set(t.Context(), key, value, expiration))
 
 	newExpiration := 20 * time.Second
 	err = client.Touch(context.Background(), key, newExpiration)
@@ -452,8 +447,7 @@ func TestMemcachedClient_Delete(t *testing.T) {
 	value := []byte("bar")
 	expiration := 10 * time.Second
 
-	client.SetAsync(key, value, expiration)
-	require.NoError(t, client.wait())
+	require.NoError(t, client.Set(t.Context(), key, value, expiration))
 
 	// Verify that the key is initially present
 	initialResult := client.GetMulti(context.Background(), []string{key})

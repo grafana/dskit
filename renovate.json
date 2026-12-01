@@ -5,6 +5,11 @@
     "schedule:daily"
   ],
   "baseBranchPatterns": ["main"],
+  "postUpdateOptions": [
+    "gomodUpdateImportPaths",
+    "gomodTidy",
+    "gomodTidyAll"
+  ],
   "customManagers": [
     {
       "customType": "regex",

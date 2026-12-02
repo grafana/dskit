@@ -1,8 +1,13 @@
 package cache
 
 import (
+	"net"
+	"slices"
+	"strconv"
+	"sync"
 	"testing"
 
+	"github.com/grafana/gomemcache/memcache"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,4 +45,94 @@ func BenchmarkMemcachedJumpHashSelector_PickServer(b *testing.B) {
 			require.NoError(b, err)
 		}
 	}
+}
+
+func BenchmarkMemcachedJumpHashSelector_PickServerParallel(b *testing.B) {
+	var servers []string
+	for port := 11211; port <= 11230; port++ {
+		servers = append(servers, "localhost:"+strconv.Itoa(port))
+	}
+
+	selector := &MemcachedJumpHashSelector{}
+	require.NoError(b, selector.SetServers(servers...))
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			_, err := selector.PickServer("some-key")
+			if err != nil {
+				require.NoError(b, err)
+			}
+		}
+	})
+}
+
+func TestMemcachedJumpHashSelector_ZeroValue(t *testing.T) {
+	var selector MemcachedJumpHashSelector
+
+	_, err := selector.PickServer("some-key")
+	require.ErrorIs(t, err, memcache.ErrNoServers)
+	require.NoError(t, selector.Each(func(net.Addr) error {
+		t.Fatal("unexpected server")
+		return nil
+	}))
+
+	require.NoError(t, selector.SetServers())
+	_, err = selector.PickServer("some-key")
+	require.ErrorIs(t, err, memcache.ErrNoServers)
+}
+
+func TestMemcachedJumpHashSelector_ConcurrentSetServersAndReads(t *testing.T) {
+	small := []string{"127.0.0.1:11211", "127.0.0.1:11212"}
+	large := []string{"127.0.0.1:11211", "127.0.0.1:11212", "127.0.0.1:11213", "127.0.0.1:11214"}
+
+	selector := &MemcachedJumpHashSelector{}
+	require.NoError(t, selector.SetServers(small...))
+
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Go(func() {
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+
+				addr, err := selector.PickServer(strconv.Itoa(i))
+				if err != nil {
+					t.Errorf("PickServer: %v", err)
+					return
+				}
+				if !slices.Contains(large, addr.String()) {
+					t.Errorf("PickServer returned unknown server %s", addr)
+					return
+				}
+
+				var seen []string
+				if err := selector.Each(func(a net.Addr) error {
+					seen = append(seen, a.String())
+					return nil
+				}); err != nil {
+					t.Errorf("Each: %v", err)
+					return
+				}
+				if !slices.Equal(seen, small) && !slices.Equal(seen, large) {
+					t.Errorf("Each returned inconsistent servers %v", seen)
+					return
+				}
+			}
+		})
+	}
+
+	for i := range 1000 {
+		servers := small
+		if i%2 == 1 {
+			servers = large
+		}
+		require.NoError(t, selector.SetServers(servers...))
+	}
+	close(stop)
+	readers.Wait()
 }

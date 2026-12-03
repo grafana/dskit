@@ -273,7 +273,10 @@ func (i *instrumentedResultHandler) handle(details batchDetails) {
 		i.metrics.failures.WithLabelValues(opSetMulti, reasonServerError).Add(float64(details.res.ServerErrors))
 	}
 
-	if details.err != nil {
+	// The SetMulti call returns errors when items have malformed keys or shard keys which
+	// we already count above ("rejected"). Only track "failures" when we have an error and
+	// have items that are unaccounted for.
+	if details.err != nil && details.res.Failed > 0 {
 		reason := errorReason(details.err)
 		lvl := level.DebugValue()
 		if reason == reasonOther {
@@ -282,9 +285,10 @@ func (i *instrumentedResultHandler) handle(details batchDetails) {
 
 		logger := log.WithPrefix(i.logger, level.Key(), lvl)
 		_ = logger.Log(
-			"msg", "failed to store items to cache",
+			"msg", "failed to store some or all items to cache",
 			"operation", opSetMulti,
 			"numItems", len(details.sizes),
+			"numFailures", details.res.Failed,
 			"err", details.err,
 		)
 

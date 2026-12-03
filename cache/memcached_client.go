@@ -202,6 +202,9 @@ type AddressProvider interface {
 
 	// Addresses returns the nodes
 	Addresses() []string
+
+	// Stop stops and waits for any background processes.
+	Stop()
 }
 
 type memcachedGetMultiResult struct {
@@ -317,6 +320,9 @@ func (c *MemcachedClient) Stop() {
 
 	// Stop the underlying client.
 	c.client.Close()
+
+	// Stop service discovery.
+	c.addressProvider.Stop()
 }
 
 func (c *MemcachedClient) Name() string {

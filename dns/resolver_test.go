@@ -39,6 +39,10 @@ func (m mockHostnameResolver) IsNotFound(_ error) bool {
 	return false
 }
 
+func (m mockHostnameResolver) Stop() {
+	// no-op
+}
+
 type DNSSDTest struct {
 	testName       string
 	addr           string
@@ -190,9 +194,10 @@ func TestDnsSD_Resolve(t *testing.T) {
 
 func testDNSSd(t *testing.T, tt DNSSDTest) {
 	ctx := context.TODO()
-	dnsSD := dnsSD{tt.resolver, log.NewNopLogger()}
+	sd := dnsSD{tt.resolver, log.NewNopLogger()}
+	t.Cleanup(sd.Stop)
 
-	result, err := dnsSD.Resolve(ctx, tt.addr, tt.qtype)
+	result, err := sd.Resolve(ctx, tt.addr, tt.qtype)
 	if tt.expectedErr != nil {
 		assert.EqualError(t, err, tt.expectedErr.Error())
 	} else {

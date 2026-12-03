@@ -116,6 +116,10 @@ func (d *mockResolver) Resolve(_ context.Context, name string, _ QType) ([]strin
 	return d.res[name], nil
 }
 
+func (d *mockResolver) Stop() {
+	// no-op
+}
+
 // TestIsDynamicNode tests whether we properly catch dynamically defined nodes.
 func TestIsDynamicNode(t *testing.T) {
 	for _, tcase := range []struct {

@@ -94,6 +94,11 @@ func NewProvider(resolverType ResolverType, maxIdleConnections uint, logger log.
 	return p
 }
 
+// Stop signals background tasks to stop and waits for them to do so.
+func (p *Provider) Stop() {
+	p.resolver.Stop()
+}
+
 // Clone returns a new provider from an existing one.
 func (p *Provider) Clone() *Provider {
 	return &Provider{

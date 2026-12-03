@@ -110,6 +110,10 @@ type MemcachedClientConfig struct {
 	// resulting in batching them into fewer network operations.
 	AsyncBufferBatchEnabled bool `yaml:"async_buffer_batch_enabled" category:"experimental"`
 
+	// MaxQueuedBatches is the max number of batches of items that can be queued when
+	// the batching queue is being used (instead of the async queue).
+	MaxQueuedBatches int `yaml:"max_queued_batches" category:"experimental"`
+
 	// MaxAsyncBufferServerBatchSize is how many entries in a batch should be written to
 	// a server using a single network operation.
 	MaxAsyncBufferServerBatchSize int `yaml:"max_async_buffer_server_batch_size" category:"experimental"`
@@ -161,6 +165,7 @@ func (c *MemcachedClientConfig) RegisterFlagsWithPrefix(prefix string, f *flag.F
 	f.IntVar(&c.MaxAsyncConcurrency, prefix+"max-async-concurrency", 50, "The maximum number of concurrent asynchronous operations can occur.")
 	f.IntVar(&c.MaxAsyncBufferSize, prefix+"max-async-buffer-size", 25000, "The maximum number of enqueued asynchronous operations allowed or enqueued batches if the alternate batching queue is in use.")
 	f.BoolVar(&c.AsyncBufferBatchEnabled, prefix+"async-buffer-batch-enabled", false, "Enable the use of an alternate async queue for writes that batches them for efficiency.")
+	f.IntVar(&c.MaxQueuedBatches, prefix+"max-queued-batches", 128, "The maximum number of batches of multiple items that can be queued when the batching queue is in use.")
 	f.IntVar(&c.MaxAsyncBufferServerBatchSize, prefix+"max-async-buffer-server-batch-size", 64, "Number of items within a batch to write to a server in a single network operation.")
 	f.IntVar(&c.MaxAsyncBufferBatchItems, prefix+"max-async-buffer-batch-items", 1024, "Number of items to batch before flushing if the alternate async queue for writes is in use.")
 	f.IntVar(&c.MaxAsyncBufferBatchSize, prefix+"max-async-buffer-batch-size", 16*1024*1024, "Size of items to batch before flushing if the alternate async queue for writes is in use.")
@@ -193,6 +198,10 @@ func (c *MemcachedClientConfig) Validate() error {
 	}
 
 	if c.AsyncBufferBatchEnabled {
+		if c.MaxQueuedBatches <= 0 {
+			return fmt.Errorf("%w: max-queued-batches must be positive", ErrMemcachedInvalidConfiguration)
+		}
+
 		if c.MaxAsyncBufferServerBatchSize <= 0 {
 			return fmt.Errorf("%w: max-async-buffer-server-batch-size must be positive", ErrMemcachedInvalidConfiguration)
 		}
@@ -331,7 +340,7 @@ func newMemcachedClient(
 		batchQueue = newBatchingQueue(
 			client,
 			handler,
-			config.MaxAsyncBufferSize,
+			config.MaxQueuedBatches,
 			config.MaxAsyncConcurrency,
 			config.MaxAsyncBufferServerBatchSize,
 			config.MaxAsyncBufferBatchItems,

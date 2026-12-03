@@ -460,6 +460,11 @@ func (c *MemcachedClient) setBatchQueue(key string, value []byte, ttl time.Durat
 		return
 	}
 
+	if !memcache.LegalKey(key) {
+		c.metrics.skipped.WithLabelValues(opSetMulti, reasonMalformedKey).Inc()
+		return
+	}
+
 	ttlSeconds, ok := toSeconds(ttl)
 	if !ok {
 		// Note that we're figuring out TTL here and short-circuit if it's not valid. We use

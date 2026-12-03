@@ -99,18 +99,6 @@ func (p *Provider) Stop() {
 	p.resolver.Stop()
 }
 
-// Clone returns a new provider from an existing one.
-func (p *Provider) Clone() *Provider {
-	return &Provider{
-		resolver:              p.resolver,
-		resolved:              make(map[string][]string),
-		logger:                p.logger,
-		resolverAddrsDesc:     p.resolverAddrsDesc,
-		resolverLookupsCount:  p.resolverLookupsCount,
-		resolverFailuresCount: p.resolverFailuresCount,
-	}
-}
-
 // IsDynamicNode returns if the specified StoreAPI addr uses
 // any kind of SD mechanism.
 func IsDynamicNode(addr string) bool {

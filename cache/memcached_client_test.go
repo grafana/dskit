@@ -15,6 +15,7 @@ import (
 	"github.com/go-kit/log"
 	"github.com/grafana/gomemcache/memcache"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 )
@@ -110,6 +111,40 @@ func TestMemcachedClient_SetAsync_Batching(t *testing.T) {
 			ctx := context.Background()
 			res := client.GetMulti(ctx, []string{"foo"})
 			require.Equal(t, map[string][]byte{"foo": []byte("bar")}, res)
+		})
+	})
+
+	t.Run("with invalid key", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client, _, err := setupMemcachedClient(t, cfg)
+			require.NoError(t, err)
+
+			client.SetAsync("foo bar", []byte("bar"), 300*time.Second)
+			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+
+			ctx := context.Background()
+			res := client.GetMulti(ctx, []string{"foo bar"})
+			require.Empty(t, res)
+
+			skipped := testutil.ToFloat64(client.metrics.skipped.WithLabelValues(opSetMulti, reasonMalformedKey))
+			require.Equal(t, float64(1), skipped)
+		})
+	})
+
+	t.Run("with invalid shard key", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client, _, err := setupMemcachedClient(t, cfg)
+			require.NoError(t, err)
+
+			client.SetAsync("foo", []byte("bar"), 300*time.Second, WithShardKey("invalid shard"))
+			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+
+			ctx := context.Background()
+			res := client.GetMulti(ctx, []string{"foo"}, WithShardKey("invalid shard"))
+			require.Empty(t, res)
+
+			skipped := testutil.ToFloat64(client.metrics.skipped.WithLabelValues(opSetMulti, reasonMalformedKey))
+			require.Equal(t, float64(1), skipped)
 		})
 	})
 }

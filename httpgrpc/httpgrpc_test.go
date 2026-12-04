@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"testing"
 
@@ -131,4 +132,94 @@ func checkDetailAsHTTPResponse(t *testing.T, httpResponse *HTTPResponse, stat *s
 	require.Equal(t, httpResponse.Code, respDetails.Code)
 	require.Equal(t, httpResponse.Headers, respDetails.Headers)
 	require.Equal(t, httpResponse.Body, respDetails.Body)
+}
+
+func TestToHTTPRequest(t *testing.T) {
+	type ctxKey struct{}
+	ctx := context.WithValue(context.Background(), ctxKey{}, "value")
+
+	tests := map[string]struct {
+		req          *HTTPRequest
+		expectedErr  bool
+		expectedHost string
+		expectedPath string
+		expectedQry  string
+	}{
+		"path with query": {
+			req: &HTTPRequest{
+				Method:  http.MethodPost,
+				Url:     "/api/v1/query?query=up&time=1",
+				Body:    []byte("body"),
+				Headers: []*Header{{Key: "content-type", Values: []string{"text/plain"}}, {Key: "X-Multi", Values: []string{"a", "b"}}},
+			},
+			expectedPath: "/api/v1/query",
+			expectedQry:  "query=up&time=1",
+		},
+		"absolute URL": {
+			req:          &HTTPRequest{Method: http.MethodGet, Url: "http://example.com:8080/foo?x=1"},
+			expectedHost: "example.com:8080",
+			expectedPath: "/foo",
+			expectedQry:  "x=1",
+		},
+		"empty method defaults to GET": {
+			req:          &HTTPRequest{Url: "/foo"},
+			expectedPath: "/foo",
+		},
+		"invalid URL": {
+			req:         &HTTPRequest{Method: http.MethodGet, Url: "http://[::1"},
+			expectedErr: true,
+		},
+		"invalid method": {
+			req:         &HTTPRequest{Method: "BAD METHOD", Url: "/foo"},
+			expectedErr: true,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			req, err := ToHTTPRequest(ctx, tc.req)
+			if tc.expectedErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			expectedMethod := tc.req.Method
+			if expectedMethod == "" {
+				expectedMethod = http.MethodGet
+			}
+			require.Equal(t, expectedMethod, req.Method)
+			require.Equal(t, tc.req.Url, req.RequestURI)
+			require.Equal(t, tc.expectedHost, req.Host)
+			require.Equal(t, tc.expectedPath, req.URL.Path)
+			require.Equal(t, tc.expectedQry, req.URL.RawQuery)
+			require.Equal(t, "value", req.Context().Value(ctxKey{}))
+
+			expectedHeaders := http.Header{}
+			ToHeader(tc.req.Headers, expectedHeaders)
+			require.Equal(t, expectedHeaders, req.Header)
+
+			require.Equal(t, int64(len(tc.req.Body)), req.ContentLength)
+			body, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.Equal(t, string(tc.req.Body), string(body))
+		})
+	}
+}
+
+func BenchmarkToHTTPRequest(b *testing.B) {
+	ctx := context.Background()
+	req := &HTTPRequest{
+		Method:  http.MethodPost,
+		Url:     "/prometheus/api/v1/query_range?query=up&start=0&end=3600&step=60",
+		Body:    []byte("query=up"),
+		Headers: []*Header{{Key: "Content-Type", Values: []string{"application/x-www-form-urlencoded"}}},
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ToHTTPRequest(ctx, req); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

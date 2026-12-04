@@ -152,6 +152,22 @@ type DoUntilQuorumConfig struct {
 	// number of available replicas. This can be propagated to a replica and used to make informed decisions about load
 	// shedding.
 	IncludeReplicaCount bool
+
+	// Go, if set, is used to run the goroutines started by DoUntilQuorum, instead of the go statement.
+	// It must run the provided function asynchronously and must not block waiting for other functions
+	// it was given to complete, otherwise DoUntilQuorum may deadlock.
+	//
+	// This is typically set to (*concurrency.ReusableGoroutinesPool).Go: goroutines started by the go statement
+	// begin with a small stack, and growing it to fit deep call chains (eg. gRPC client streams with tracing)
+	// is costly when done on every request.
+	Go func(f func())
+}
+
+func (c DoUntilQuorumConfig) goFunc() func(f func()) {
+	if c.Go != nil {
+		return c.Go
+	}
+	return func(f func()) { go f() }
 }
 
 func (c DoUntilQuorumConfig) Validate() error {
@@ -301,11 +317,13 @@ func DoUntilQuorumWithoutSuccessfulContextCancellation[T any](ctx context.Contex
 		resultTracker.startAllRequests()
 	}
 
+	goFn := cfg.goFunc()
 	for i := range r.Instances {
 		instance := &r.Instances[i]
 		ctx, ctxCancel := contextTracker.contextFor(instance)
 
-		go func(desc *InstanceDesc) {
+		desc := instance
+		goFn(func() {
 			if err := resultTracker.awaitStart(ctx, desc); err != nil {
 				// Post to resultsChan so that the deferred cleanup handler above eventually terminates.
 				resultsChan <- instanceResult[T]{
@@ -322,7 +340,7 @@ func DoUntilQuorumWithoutSuccessfulContextCancellation[T any](ctx context.Contex
 				err:      err,
 				instance: desc,
 			}
-		}(instance)
+		})
 	}
 
 	resultsMap := make(map[*InstanceDesc]T, len(r.Instances))
@@ -458,8 +476,9 @@ func doMultiUntilQuorumWithoutSuccessfulContextCancellation[T any](ctx context.C
 	// for the given replication set and handle the result.
 	workersGroup.Add(len(sets))
 
+	goFn := cfg.goFunc()
 	for idx, set := range sets {
-		go func(idx int, set ReplicationSet) {
+		goFn(func() {
 			defer workersGroup.Done()
 
 			wrappedFn := func(ctx context.Context, instance *InstanceDesc, cancelCtx context.CancelCauseFunc) (T, error) {
@@ -495,7 +514,7 @@ func doMultiUntilQuorumWithoutSuccessfulContextCancellation[T any](ctx context.C
 			returnResultsMx.Lock()
 			returnResults = append(returnResults, setResults...)
 			returnResultsMx.Unlock()
-		}(idx, set)
+		})
 	}
 
 	// Wait until all goroutines have terminated.

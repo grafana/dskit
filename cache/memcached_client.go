@@ -460,7 +460,7 @@ func (c *MemcachedClient) setBatchQueue(key string, value []byte, ttl time.Durat
 		return
 	}
 
-	if !memcache.LegalKey(key) {
+	if !memcache.LegalKey(key) || !memcache.LegalShardKey(options.ShardKey) {
 		c.metrics.skipped.WithLabelValues(opSetMulti, reasonMalformedKey).Inc()
 		return
 	}

@@ -89,6 +89,26 @@ func TestGetTokenRangesForInstance(t *testing.T) {
 				"instance-0-1": {0, math.MaxUint32 - 1},
 			},
 		},
+		"tokens 0 and 1 in the same instance": {
+			zoneTokens: map[string][]uint32{
+				"instance-0-0": {0, 1},
+				"instance-0-1": {2},
+			},
+			expected: map[string]TokenRanges{
+				"instance-0-0": {0, 0, 2, math.MaxUint32},
+				"instance-0-1": {1, 1},
+			},
+		},
+		"tokens 0 and 1 in different instances": {
+			zoneTokens: map[string][]uint32{
+				"instance-0-0": {0, 10},
+				"instance-0-1": {1},
+			},
+			expected: map[string]TokenRanges{
+				"instance-0-0": {1, math.MaxUint32},
+				"instance-0-1": {0, 0},
+			},
+		},
 	}
 
 	for testName, testData := range tests {

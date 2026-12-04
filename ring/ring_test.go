@@ -3803,6 +3803,43 @@ func BenchmarkRing_Get(b *testing.B) {
 	}
 }
 
+func BenchmarkRing_GetWithOptions_ExpandedReplicationFactor(b *testing.B) {
+	const (
+		numInstances = 99
+		numZones     = 3
+	)
+
+	for _, replicationFactor := range []int{3, 6, 9, 12, 24} {
+		b.Run(fmt.Sprintf("replication factor = %d", replicationFactor), func(b *testing.B) {
+			ringDesc := &Desc{Ingesters: generateRingInstances(initTokenGenerator(b), numInstances, numZones, numTokens)}
+			ring := newRingForTesting(Config{
+				HeartbeatTimeout:     time.Hour,
+				ZoneAwarenessEnabled: true,
+				SubringCacheDisabled: true,
+				ReplicationFactor:    numZones,
+			}, true)
+			ring.setRingStateFromDesc(ringDesc, false, false, false)
+			ring.strategy = NewIgnoreUnhealthyInstancesReplicationStrategy()
+
+			bufOpt := WithBuffers(MakeBuffersForGet())
+			rfOpt := WithReplicationFactor(replicationFactor)
+			r := rand.New(rand.NewSource(time.Now().UnixNano()))
+
+			b.ResetTimer()
+			b.ReportAllocs()
+			for n := 0; n < b.N; n++ {
+				set, err := ring.GetWithOptions(r.Uint32(), Write, bufOpt, rfOpt)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(set.Instances) != replicationFactor {
+					b.Fatalf("expected %d instances, got %d", replicationFactor, len(set.Instances))
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkRing_Get_OneZoneLeaving(b *testing.B) {
 	// This benchmark tests a pathological case in the ring. If an entire zone is "LEAVING", we'll have to
 	// look at every instance in that zone, extending the replication set, to try to find one we can use for

@@ -506,7 +506,7 @@ func TestStringSet(t *testing.T) {
 	t.Run("empty set with buffer returns zero length and contains nothing", func(t *testing.T) {
 		t.Parallel()
 		buf := make([]string, 0, 5)
-		s := newStringSet(buf)
+		s := makeStringSet(buf)
 
 		assert.Equal(t, 0, s.len())
 		assert.False(t, s.contains("anything"))
@@ -514,7 +514,7 @@ func TestStringSet(t *testing.T) {
 
 	t.Run("empty set with nil buffer returns zero length and contains nothing", func(t *testing.T) {
 		t.Parallel()
-		s := newStringSet(nil)
+		s := makeStringSet(nil)
 
 		assert.Equal(t, 0, s.len())
 		assert.False(t, s.contains("anything"))
@@ -522,7 +522,7 @@ func TestStringSet(t *testing.T) {
 
 	t.Run("slice mode add and contains work correctly within buffer capacity", func(t *testing.T) {
 		t.Parallel()
-		s := newStringSet(make([]string, 0, 5))
+		s := makeStringSet(make([]string, 0, 5))
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 
@@ -550,7 +550,7 @@ func TestStringSet(t *testing.T) {
 
 	t.Run("transitions from slice to map when buffer is full", func(t *testing.T) {
 		t.Parallel()
-		s := newStringSet(make([]string, 0, 3))
+		s := makeStringSet(make([]string, 0, 3))
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 
@@ -574,7 +574,7 @@ func TestStringSet(t *testing.T) {
 
 	t.Run("map mode add and contains work correctly after transition", func(t *testing.T) {
 		t.Parallel()
-		s := newStringSet(make([]string, 0, 2))
+		s := makeStringSet(make([]string, 0, 2))
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 
@@ -603,7 +603,7 @@ func TestStringSet(t *testing.T) {
 	t.Run("zero capacity buffer switches to map immediately on first add", func(t *testing.T) {
 		t.Parallel()
 		buf := make([]string, 0)
-		s := newStringSet(buf)
+		s := makeStringSet(buf)
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 
@@ -618,7 +618,7 @@ func TestStringSet(t *testing.T) {
 
 	t.Run("nil buffer switches to map immediately on first add", func(t *testing.T) {
 		t.Parallel()
-		s := newStringSet(nil)
+		s := makeStringSet(nil)
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 
@@ -632,7 +632,7 @@ func TestStringSet(t *testing.T) {
 
 	t.Run("single element buffer transitions to map on second add", func(t *testing.T) {
 		t.Parallel()
-		s := newStringSet(make([]string, 0, 1))
+		s := makeStringSet(make([]string, 0, 1))
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 
@@ -653,7 +653,7 @@ func TestStringSet(t *testing.T) {
 	t.Run("handles large number of elements correctly", func(t *testing.T) {
 		t.Parallel()
 		buf := make([]string, 0, 10)
-		s := newStringSet(buf)
+		s := makeStringSet(buf)
 
 		assert.Nil(t, s.setMap, "should start in slice mode")
 

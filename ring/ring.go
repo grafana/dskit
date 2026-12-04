@@ -35,6 +35,10 @@ const (
 	GetBufferSize = 5
 
 	maxZonesForMetrics = 32
+
+	// maxStackDistinctHosts bounds the stack buffer findInstancesForKey uses for tracking distinct
+	// hosts when the caller's buffer is too small. Beyond that, a map is cheaper than a linear scan.
+	maxStackDistinctHosts = 32
 )
 
 // Options are the result of Option instances that can be used to modify Ring.GetWithOptions behavior.
@@ -561,7 +565,7 @@ func (r *Ring) findInstancesForKey(key uint32, op Operation, bufDescs []Instance
 		maxInstances = len(r.ringDesc.Ingesters)
 
 		// distinctHosts tracks which instances we've already examined.
-		distinctHosts = newStringSet(bufHosts)
+		distinctHosts stringSet
 
 		// Fixed-size buffers for zone tracking slices. Using arrays with a fixed size allows
 		// the compiler to allocate them on the stack, avoiding heap allocations. The size of 5
@@ -577,6 +581,21 @@ func (r *Ring) findInstancesForKey(key uint32, op Operation, bufDescs []Instance
 		foundHostsPerZone    []int
 		targetHostsPerZone   = max(1, replicationFactor/maxZones)
 	)
+
+	if cap(bufHosts) < replicationFactor && replicationFactor <= maxStackDistinctHosts {
+		// The caller's buffer is too small for the replication factor (e.g. a per-call replication factor
+		// above GetBufferSize): without this, distinctHosts would switch to a map on every call.
+		// Declared in this branch so that the common case doesn't pay for zeroing it.
+		var distinctHostsBuf [maxStackDistinctHosts]string
+		bufHosts = distinctHostsBuf[:0]
+	}
+	distinctHosts = makeStringSet(bufHosts)
+
+	// Size the result once rather than letting append regrow the caller's buffer (typically
+	// GetBufferSize) on every call when the replication factor is larger.
+	if cap(instances) < replicationFactor {
+		instances = make([]InstanceDesc, 0, replicationFactor)
+	}
 
 	if r.cfg.ZoneAwarenessEnabled {
 		// Initialize the per-zone hosts counters only if zone-awareness is enabled.

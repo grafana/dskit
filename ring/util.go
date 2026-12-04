@@ -162,8 +162,9 @@ type stringSet struct {
 	count    int
 }
 
-func newStringSet(sliceBuf []string) *stringSet {
-	return &stringSet{
+// makeStringSet returns a value rather than a pointer so the set can stay on the caller's stack.
+func makeStringSet(sliceBuf []string) stringSet {
+	return stringSet{
 		setSlice: sliceBuf[:0],
 		setMap:   nil,
 	}
@@ -185,8 +186,10 @@ func (s *stringSet) add(str string) {
 
 	if s.setMap != nil {
 		s.setMap[str] = struct{}{}
-	} else if len(s.setSlice) < cap(s.setSlice) {
-		s.setSlice = append(s.setSlice, str)
+	} else if n := len(s.setSlice); n < cap(s.setSlice) {
+		// Reslice rather than append: append makes escape analysis move a stack-allocated sliceBuf to the heap.
+		s.setSlice = s.setSlice[:n+1]
+		s.setSlice[n] = str
 	} else {
 		// Slice is full, switch to map.
 		s.setMap = make(map[string]struct{}, len(s.setSlice)*2)

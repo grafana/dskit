@@ -695,7 +695,11 @@ func (s *Server) Run() error {
 		if s.HTTPServer.TLSConfig == nil {
 			err = s.HTTPServer.Serve(s.httpListener)
 		} else {
-			err = s.HTTPServer.ServeTLS(s.httpListener, s.cfg.HTTPTLSConfig.TLSCertPath, s.cfg.HTTPTLSConfig.TLSKeyPath)
+			// The certificate and key are already part of TLSConfig, so pass empty
+			// paths. Otherwise ServeTLS loads the pair once and sets Certificates,
+			// which makes GetCertificate (and so certificate reloading) apply only
+			// to clients that send SNI.
+			err = s.HTTPServer.ServeTLS(s.httpListener, "", "")
 		}
 		if err == http.ErrServerClosed {
 			err = nil

@@ -235,6 +235,14 @@ func (l *BasicLifecycler) starting(ctx context.Context) error {
 	// until tokens are "stable" within the ring.
 	if len(l.GetTokens()) > 0 && l.cfg.TokensObservePeriod > 0 {
 		if err := l.waitStableTokens(ctx, l.cfg.TokensObservePeriod); err != nil {
+			// The stopping function is not called when starting fails, so we
+			// need to remove the instance we've just registered here.
+			if !l.ShouldKeepInstanceInTheRingOnShutdown() {
+				if unregisterErr := l.unregisterInstance(context.Background()); unregisterErr != nil {
+					level.Warn(l.logger).Log("msg", "failed to unregister instance from the ring after failed startup", "ring", l.ringName, "err", unregisterErr)
+				}
+			}
+
 			return errors.Wrap(err, "wait stable tokens in the ring")
 		}
 	}

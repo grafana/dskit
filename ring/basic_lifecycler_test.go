@@ -585,6 +585,42 @@ func TestBasicLifecycler_TokensObservePeriod(t *testing.T) {
 	assert.NotContains(t, lifecycler.GetTokens(), uint32(3))
 }
 
+func TestBasicLifecycler_StopWhileWaitingStableTokens(t *testing.T) {
+	for _, keepInstanceInTheRing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keepInstanceInTheRingOnShutdown=%t", keepInstanceInTheRing), func(t *testing.T) {
+			ctx := context.Background()
+			cfg := prepareBasicLifecyclerConfig()
+			cfg.TokensObservePeriod = time.Hour // Never reached during the test.
+			cfg.KeepInstanceInTheRingOnShutdown = keepInstanceInTheRing
+
+			lifecycler, delegate, store, err := prepareBasicLifecycler(t, cfg)
+			require.NoError(t, err)
+
+			delegate.onRegister = func(_ *BasicLifecycler, _ Desc, _ bool, _ string, _ InstanceDesc) (InstanceState, Tokens) {
+				return ACTIVE, Tokens{1, 2, 3, 4, 5}
+			}
+
+			require.NoError(t, lifecycler.StartAsync(ctx))
+
+			// Wait until the instance has been registered and the lifecycler is waiting for stable tokens.
+			test.Poll(t, time.Second, true, func() interface{} {
+				_, ok := getInstanceFromStore(t, store, testInstanceID)
+				return ok
+			})
+			require.Equal(t, services.Starting, lifecycler.State())
+
+			// Stopping the lifecycler while starting cancels the startup.
+			lifecycler.StopAsync()
+			require.ErrorIs(t, lifecycler.AwaitTerminated(ctx), context.Canceled)
+			require.Equal(t, services.Failed, lifecycler.State())
+
+			_, ok := getInstanceFromStore(t, store, testInstanceID)
+			assert.Equal(t, keepInstanceInTheRing, ok)
+			assert.Equal(t, keepInstanceInTheRing, lifecycler.IsRegistered())
+		})
+	}
+}
+
 func TestBasicLifecycler_updateInstance_ShouldAddInstanceToTheRingIfDoesNotExistEvenIfNotChanged(t *testing.T) {
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("readOnly=%t", readOnly), func(t *testing.T) {

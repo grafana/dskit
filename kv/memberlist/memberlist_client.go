@@ -677,6 +677,13 @@ func (m *KV) starting(ctx context.Context) error {
 			level.Error(m.logger).Log("msg", "failed to fast-join the memberlist cluster at startup", "err", err)
 
 			if m.cfg.AbortIfFastJoinFails {
+				// stopping() is not called when starting fails, so release the memberlist resources here.
+				m.delegateReady.Store(false)
+				if shutdownErr := m.memberlist.Shutdown(); shutdownErr != nil {
+					level.Error(m.logger).Log("msg", "error when shutting down memberlist client after failed startup", "err", shutdownErr)
+				}
+				close(m.shutdown)
+
 				return fmt.Errorf("failed to fast-join the memberlist cluster at startup: %w", err)
 			}
 		}

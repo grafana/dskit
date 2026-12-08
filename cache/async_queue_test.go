@@ -65,7 +65,6 @@ func newBatchingQueueForTest(t *testing.T, handler batchingQueueResultHandler, m
 		handler,
 		128,          // queue size
 		1,            // worker concurrency
-		1,            // set-multi batch size
 		1024,         // flush for 1024 entries, purposefully high
 		16*1024*1024, // flush for 16MB of entries, purposefully high
 		maxAge,       // flush for entries older than this

@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -95,6 +96,7 @@ func TestNewResource(t *testing.T) {
 	require.NotNil(t, res)
 	require.Contains(t, res.Attributes(), attribute.String("service.name", "test-service"))
 	require.Contains(t, res.Attributes(), attribute.String("test.key", "test.value"))
+	require.Equal(t, resource.Default().SchemaURL(), res.SchemaURL())
 }
 
 func TestNewOTelFromEnv(t *testing.T) {

@@ -158,12 +158,12 @@ func NewResource(serviceName string, customAttributes []attribute.KeyValue) (*re
 
 	// Merge the default resource with the new resource containing custom attributes.
 	// This ensures that standard attributes are retained while adding custom ones.
+	// The custom resource is schemaless so the result takes the SDK's schema URL:
+	// Merge fails when both sides have one and they differ, which happens whenever
+	// the SDK moves to a newer semconv version than the one imported here.
 	return resource.Merge(
 		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
-			customAttributes...,
-		),
+		resource.NewSchemaless(customAttributes...),
 	)
 }
 

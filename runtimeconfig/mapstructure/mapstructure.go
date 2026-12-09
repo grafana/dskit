@@ -1675,17 +1675,17 @@ func (d *Decoder) decodeStructFromMap(name string, dataVal, val reflect.Value) e
 
 	// The input keys are only needed for the case-insensitive search and to track unused keys,
 	// so they're listed lazily.
-var listDataValKeys func() []reflect.Value
-{
-	var dataValKeys []reflect.Value
-	dataValKeysListed := false
-	listDataValKeys = func() []reflect.Value {
-		if !dataValKeysListed {
-			dataValKeys = dataVal.MapKeys()
-			dataValKeysListed = true
+	var listDataValKeys func() []reflect.Value
+	{
+		var dataValKeys []reflect.Value
+		dataValKeysListed := false
+		listDataValKeys = func() []reflect.Value {
+			if !dataValKeysListed {
+				dataValKeys = dataVal.MapKeys()
+				dataValKeysListed = true
+			}
+			return dataValKeys
 		}
-		return dataValKeys
-}
 	}
 
 	// usedKeys holds the input keys decoded into a field. Unused keys are derived from it at the

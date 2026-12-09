@@ -914,7 +914,7 @@ func (m *mockMemcachedClientBackend) store(item *memcache.Item) {
 	m.values[item.Key] = item
 }
 
-func (m *mockMemcachedClientBackend) SetMulti(items []*memcache.Item, batchSize int, opts ...memcache.Option) (memcache.StorageMultiResult, error) {
+func (m *mockMemcachedClientBackend) SetMulti(items []*memcache.Item, opts ...memcache.Option) (memcache.StorageMultiResult, error) {
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 

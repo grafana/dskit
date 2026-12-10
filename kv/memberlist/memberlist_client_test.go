@@ -1338,6 +1338,36 @@ func TestMemberlist_AbortIfFastJoinFailsAtStartup(t *testing.T) {
 	})
 }
 
+func TestMemberlist_AbortIfFastJoinFailsReleasesResources(t *testing.T) {
+	c := dataCodec{}
+
+	ports, err := getFreePorts(2)
+	require.NoError(t, err)
+
+	var cfg KVConfig
+	flagext.DefaultValues(&cfg)
+	cfg.MinJoinBackoff = 100 * time.Millisecond
+	cfg.MaxJoinBackoff = 100 * time.Millisecond
+	cfg.MaxJoinRetries = 2
+	cfg.AbortIfFastJoinFails = true
+	cfg.JoinMembers = []string{net.JoinHostPort(getLocalhostAddr(), strconv.Itoa(ports[0]))}
+	cfg.Codecs = []codec.Codec{c}
+	cfg.TCPTransport = TCPTransportConfig{
+		BindAddrs: getLocalhostAddrs(),
+		BindPort:  ports[1],
+	}
+
+	mkv := NewKV(cfg, log.NewNopLogger(), &staticDNSProviderMock{}, prometheus.NewPedanticRegistry())
+	require.Error(t, services.StartAndAwaitRunning(context.Background(), mkv))
+
+	// The failed service must not leave the memberlist listeners open: the bind port must be reusable.
+	for _, addr := range getLocalhostAddrs() {
+		l, err := net.Listen("tcp", net.JoinHostPort(addr, strconv.Itoa(ports[1])))
+		require.NoError(t, err)
+		require.NoError(t, l.Close())
+	}
+}
+
 func TestMemberlist_discoverMembersWithRetries(t *testing.T) {
 	var (
 		cfg         KVConfig

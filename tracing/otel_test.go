@@ -3,12 +3,17 @@ package tracing
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/contrib/samplers/jaegerremote"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -99,7 +104,8 @@ func TestNewResource(t *testing.T) {
 
 func TestNewOTelFromEnv(t *testing.T) {
 	t.Run("with none exporter", func(t *testing.T) {
-		defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER")()
+		defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER", envProbabilitySampling)()
+		os.Unsetenv(envProbabilitySampling)
 
 		// Set to none to avoid actual export
 		os.Setenv("OTEL_TRACES_EXPORTER", "none")
@@ -122,7 +128,8 @@ func TestNewOTelFromEnv(t *testing.T) {
 	})
 
 	t.Run("with custom resource attributes", func(t *testing.T) {
-		defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER")()
+		defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER", envProbabilitySampling)()
+		os.Unsetenv(envProbabilitySampling)
 
 		os.Setenv("OTEL_TRACES_EXPORTER", "none")
 
@@ -138,7 +145,8 @@ func TestNewOTelFromEnv(t *testing.T) {
 	})
 
 	t.Run("with pyroscope disabled", func(t *testing.T) {
-		defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER")()
+		defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER", envProbabilitySampling)()
+		os.Unsetenv(envProbabilitySampling)
 
 		os.Setenv("OTEL_TRACES_EXPORTER", "none")
 
@@ -156,7 +164,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Unsetenv("OTEL_TRACES_SAMPLER")
 		os.Unsetenv("OTEL_TRACES_SAMPLER_ARG")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.NoError(t, err)
 		require.False(t, ok)
 		require.Nil(t, sampler)
@@ -168,7 +176,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Setenv("OTEL_TRACES_SAMPLER", "jaeger_remote")
 		os.Setenv("OTEL_TRACES_SAMPLER_ARG", "endpoint=http://localhost:14250,pollingIntervalMs=5000,initialSamplingRate=0.25")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.NotNil(t, sampler)
@@ -187,7 +195,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Setenv("OTEL_TRACES_SAMPLER", "parentbased_jaeger_remote")
 		os.Setenv("OTEL_TRACES_SAMPLER_ARG", "endpoint=http://localhost:14250,pollingIntervalMs=5000")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.NotNil(t, sampler)
@@ -202,7 +210,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Setenv("OTEL_TRACES_SAMPLER", "jaeger_remote")
 		os.Unsetenv("OTEL_TRACES_SAMPLER_ARG")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.Error(t, err)
 		require.False(t, ok)
 		require.Nil(t, sampler)
@@ -215,7 +223,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Setenv("OTEL_TRACES_SAMPLER", "jaeger_remote")
 		os.Setenv("OTEL_TRACES_SAMPLER_ARG", "pollingIntervalMs=5000,initialSamplingRate=0.25")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.Error(t, err)
 		require.False(t, ok)
 		require.Nil(t, sampler)
@@ -228,7 +236,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Setenv("OTEL_TRACES_SAMPLER", "jaeger_remote")
 		os.Setenv("OTEL_TRACES_SAMPLER_ARG", "endpoint=http://localhost:14250,pollingIntervalMs=invalid")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.Error(t, err)
 		require.False(t, ok)
 		require.Nil(t, sampler)
@@ -241,7 +249,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 		os.Setenv("OTEL_TRACES_SAMPLER", "jaeger_remote")
 		os.Setenv("OTEL_TRACES_SAMPLER_ARG", "endpoint=http://localhost:14250,initialSamplingRate=2.0")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.Error(t, err)
 		require.False(t, ok)
 		require.Nil(t, sampler)
@@ -253,7 +261,7 @@ func TestMaybeJaegerRemoteSamplerFromEnv(t *testing.T) {
 
 		os.Setenv("OTEL_TRACES_SAMPLER", "always_on")
 
-		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service")
+		sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", false)
 		require.NoError(t, err)
 		require.False(t, ok)
 		require.Nil(t, sampler)
@@ -472,25 +480,36 @@ func TestOtelSamplerFromEnv(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			defer saveEnvAndRestoreDeferred("OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG")()
+		for _, probabilitySampling := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/probability sampling %t", tc.name, probabilitySampling), func(t *testing.T) {
+				defer saveEnvAndRestoreDeferred("OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG")()
 
-			if tc.sampler == "" {
-				os.Unsetenv("OTEL_TRACES_SAMPLER")
-			} else {
-				os.Setenv("OTEL_TRACES_SAMPLER", tc.sampler)
-			}
-			if tc.arg == "" {
-				os.Unsetenv("OTEL_TRACES_SAMPLER_ARG")
-			} else {
-				os.Setenv("OTEL_TRACES_SAMPLER_ARG", tc.arg)
-			}
+				if tc.sampler == "" {
+					os.Unsetenv("OTEL_TRACES_SAMPLER")
+				} else {
+					os.Setenv("OTEL_TRACES_SAMPLER", tc.sampler)
+				}
+				if tc.arg == "" {
+					os.Unsetenv("OTEL_TRACES_SAMPLER_ARG")
+				} else {
+					os.Setenv("OTEL_TRACES_SAMPLER_ARG", tc.arg)
+				}
 
-			sampler := otelSamplerFromEnv()
-			require.NotNil(t, sampler)
-			assert.Equal(t, tc.wantDesc, sampler.Description())
-		})
+				sampler := otelSamplerFromEnv(probabilitySampling)
+				require.NotNil(t, sampler)
+				assert.Equal(t, wantSamplerDescription(tc.wantDesc, probabilitySampling), sampler.Description())
+			})
+		}
 	}
+}
+
+// wantSamplerDescription returns the description of the sampler that replaces the
+// one described by desc when probability sampling is enabled.
+func wantSamplerDescription(desc string, probabilitySampling bool) string {
+	if probabilitySampling {
+		return strings.ReplaceAll(desc, "TraceIDRatioBased", "ProbabilitySampler")
+	}
+	return desc
 }
 
 func TestParseRatioOrDefault(t *testing.T) {
@@ -525,7 +544,7 @@ func TestNewOTelFromEnvRespectsSampler(t *testing.T) {
 	os.Setenv("OTEL_TRACES_SAMPLER", "traceidratio")
 	os.Setenv("OTEL_TRACES_SAMPLER_ARG", "0.1")
 
-	sampler := otelSamplerFromEnv()
+	sampler := otelSamplerFromEnv(false)
 
 	// Must NOT be AlwaysSample — this is the exact bug we're fixing.
 	alwaysOn := sdktrace.AlwaysSample()
@@ -533,6 +552,241 @@ func TestNewOTelFromEnvRespectsSampler(t *testing.T) {
 		"sampler should NOT be AlwaysOnSampler when OTEL_TRACES_SAMPLER=traceidratio")
 
 	assert.Equal(t, "TraceIDRatioBased{0.1}", sampler.Description())
+}
+
+func TestNewConfigProbabilitySampling(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     string // Unset when empty.
+		opts    []OTelOption
+		want    bool
+		wantErr string
+	}{
+		{name: "default", want: true},
+		{name: "env enables", env: "true", want: true},
+		{name: "env disables", env: "false", want: false},
+		{name: "option enables over env", env: "false", opts: []OTelOption{WithProbabilitySampling(true)}, want: true},
+		{name: "option disables over env", env: "true", opts: []OTelOption{WithProbabilitySampling(false)}, want: false},
+		{name: "last option wins", opts: []OTelOption{WithProbabilitySampling(true), WithProbabilitySampling(false)}, want: false},
+		{name: "invalid env", env: "yes", wantErr: "cannot parse env var " + envProbabilitySampling + "=yes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer saveEnvAndRestoreDeferred(envProbabilitySampling)()
+			if tc.env == "" {
+				os.Unsetenv(envProbabilitySampling)
+			} else {
+				os.Setenv(envProbabilitySampling, tc.env)
+			}
+
+			cfg, err := newConfig(tc.opts...)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.probabilitySampling)
+		})
+	}
+}
+
+func TestJaegerRemoteSamplerProbabilitySampling(t *testing.T) {
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer unavailable.Close()
+	alwaysSample := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"strategyType":"PROBABILISTIC","probabilisticSampling":{"samplingRate":1}}`)
+	}))
+	defer alwaysSample.Close()
+
+	for _, tc := range []struct {
+		name       string
+		newSampler func(t *testing.T, url string, initialRate float64, probabilitySampling bool) *jaegerremote.Sampler
+	}{
+		{
+			name: "OTEL_TRACES_SAMPLER=jaeger_remote",
+			newSampler: func(t *testing.T, url string, initialRate float64, probabilitySampling bool) *jaegerremote.Sampler {
+				defer saveEnvAndRestoreDeferred(tracesSamplerKey, tracesSamplerArgKey)()
+				os.Setenv(tracesSamplerKey, "jaeger_remote")
+				os.Setenv(tracesSamplerArgKey, fmt.Sprintf("endpoint=%s,initialSamplingRate=%g", url, initialRate))
+
+				sampler, ok, err := maybeJaegerRemoteSamplerFromEnv("test-service", probabilitySampling)
+				require.NoError(t, err)
+				require.True(t, ok)
+				return sampler.(*jaegerremote.Sampler)
+			},
+		},
+		{
+			name: "JAEGER_SAMPLER_TYPE=remote",
+			newSampler: func(t *testing.T, url string, initialRate float64, probabilitySampling bool) *jaegerremote.Sampler {
+				cfg := otelJaegerConfig{samplerType: "remote", samplingServerURL: url, samplerParam: initialRate}
+				sampler, err := cfg.newSampler("test-service", probabilitySampling)
+				require.NoError(t, err)
+				return sampler.(*jaegerremote.Sampler)
+			},
+		},
+	} {
+		for _, probabilitySampling := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/probability sampling %t", tc.name, probabilitySampling), func(t *testing.T) {
+				// Only probability sampling records a threshold: th:8 for rate 0.5 and th:0 for rate 1.
+				wantInitialOT, wantFetchedOT := "", ""
+				if probabilitySampling {
+					wantInitialOT, wantFetchedOT = "th:8", "th:0"
+				}
+
+				t.Run("initial sampler", func(t *testing.T) {
+					// Fetching the strategy fails, so the initial sampler stays in use.
+					sampler := tc.newSampler(t, unavailable.URL, 0.5, probabilitySampling)
+					defer sampler.Close()
+
+					requireSampledRootSpan(t, sampler, wantInitialOT)
+				})
+
+				t.Run("fetched strategy", func(t *testing.T) {
+					// The initial sampler drops every span, so only the fetched strategy can sample.
+					sampler := tc.newSampler(t, alwaysSample.URL, 0, probabilitySampling)
+					defer sampler.Close()
+					sampler.UpdateSampler()
+
+					requireSampledRootSpan(t, sampler, wantFetchedOT)
+				})
+			})
+		}
+	}
+}
+
+// requireSampledRootSpan checks that sampler samples a root span of a trace whose ID
+// both TraceIDRatioBased and ProbabilitySampler sample at rate 0.5 but not at the
+// jaegerremote default initial rate of 0.001.
+func requireSampledRootSpan(t *testing.T, sampler sdktrace.Sampler, wantOT string) {
+	t.Helper()
+	result := sampler.ShouldSample(sdktrace.SamplingParameters{
+		ParentContext: context.Background(),
+		TraceID:       trace.TraceID{9: 0xff, 10: 0xff, 11: 0xff, 12: 0xff, 13: 0xff, 14: 0xff, 15: 0xff},
+		Name:          "test",
+	})
+	require.Equal(t, sdktrace.RecordAndSample, result.Decision)
+	require.Equal(t, wantOT, result.Tracestate.Get("ot"))
+}
+
+func TestNewOTelOrJaegerFromEnvProbabilitySampling(t *testing.T) {
+	jaegerCollector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer jaegerCollector.Close()
+
+	envVars := []string{
+		envProbabilitySampling, "OTEL_TRACES_EXPORTER", "OTEL_PROPAGATORS", tracesSamplerKey, tracesSamplerArgKey,
+		envJaegerAgentHost, envJaegerEndpoint, envJaegerSamplerManagerHostPort, envJaegerSamplingEndpoint, envJaegerSamplerType, envJaegerSamplerParam,
+	}
+	setEnv := func(env map[string]string) {
+		for _, v := range envVars {
+			os.Unsetenv(v)
+		}
+		for k, v := range env {
+			os.Setenv(k, v)
+		}
+	}
+
+	for _, setup := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "OTEL env", env: map[string]string{"OTEL_TRACES_EXPORTER": "none", tracesSamplerKey: "parentbased_traceidratio", tracesSamplerArgKey: "1"}},
+		{name: "JAEGER env", env: map[string]string{envJaegerEndpoint: jaegerCollector.URL, envJaegerSamplerType: "probabilistic", envJaegerSamplerParam: "1"}},
+	} {
+		t.Run(fmt.Sprintf("%s/invalid %s", setup.name, envProbabilitySampling), func(t *testing.T) {
+			defer saveEnvAndRestoreDeferred(envVars...)()
+			setEnv(setup.env)
+			os.Setenv(envProbabilitySampling, "yes")
+
+			_, err := NewOTelOrJaegerFromEnv("test-service", log.NewNopLogger())
+			require.ErrorContains(t, err, "cannot parse env var "+envProbabilitySampling)
+		})
+
+		// An empty mode leaves the variable unset, so the default (on) applies.
+		for _, mode := range []string{"", "false", "true"} {
+			for _, propagators := range []string{"", "jaeger"} {
+				t.Run(fmt.Sprintf("%s/%s=%q/propagators %q", setup.name, envProbabilitySampling, mode, propagators), func(t *testing.T) {
+					defer saveEnvAndRestoreDeferred(envVars...)()
+					setEnv(setup.env)
+					probabilitySampling := true
+					if mode != "" {
+						os.Setenv(envProbabilitySampling, mode)
+						probabilitySampling = mode == "true"
+					}
+					os.Setenv("OTEL_PROPAGATORS", propagators)
+
+					prevTracerProvider, prevPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+					t.Cleanup(func() {
+						otel.SetTracerProvider(prevTracerProvider)
+						otel.SetTextMapPropagator(prevPropagator)
+					})
+
+					closer, err := NewOTelOrJaegerFromEnv("test-service", log.NewNopLogger(), WithPyroscopeDisabled())
+					require.NoError(t, err)
+					defer closer.Close()
+
+					wantRootOT := ""
+					if probabilitySampling {
+						wantRootOT = "th:0"
+					}
+					// tracecontext carries tracestate to the remote child, but uber-trace-id does not.
+					wantChildOT := wantRootOT
+					if propagators == "jaeger" {
+						wantChildOT = ""
+					}
+
+					tr := otel.Tracer("test")
+					ctx, root := tr.Start(context.Background(), "root")
+					defer root.End()
+					require.Equal(t, wantRootOT, root.SpanContext().TraceState().Get("ot"))
+
+					carrier := propagation.MapCarrier{}
+					otel.GetTextMapPropagator().Inject(ctx, carrier)
+					_, child := tr.Start(otel.GetTextMapPropagator().Extract(context.Background(), carrier), "child")
+					defer child.End()
+
+					require.Equal(t, root.SpanContext().TraceID(), child.SpanContext().TraceID())
+					require.True(t, child.SpanContext().IsSampled())
+					require.Equal(t, wantChildOT, child.SpanContext().TraceState().Get("ot"))
+				})
+			}
+		}
+	}
+}
+
+func TestNewOTelFromEnvJaegerDebugThreshold(t *testing.T) {
+	for _, mode := range []string{"false", "true"} {
+		t.Run(envProbabilitySampling+"="+mode, func(t *testing.T) {
+			defer saveEnvAndRestoreDeferred("OTEL_TRACES_EXPORTER", "OTEL_PROPAGATORS", tracesSamplerKey, tracesSamplerArgKey, envProbabilitySampling)()
+			os.Setenv("OTEL_TRACES_EXPORTER", "none")
+			os.Unsetenv("OTEL_PROPAGATORS")
+			// Rate 0 drops every root span, so only the debug ID keeps it.
+			os.Setenv(tracesSamplerKey, "parentbased_traceidratio")
+			os.Setenv(tracesSamplerArgKey, "0")
+			os.Setenv(envProbabilitySampling, mode)
+
+			prevTracerProvider, prevPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			t.Cleanup(func() {
+				otel.SetTracerProvider(prevTracerProvider)
+				otel.SetTextMapPropagator(prevPropagator)
+			})
+
+			closer, err := NewOTelFromEnv("test-service", log.NewNopLogger(), WithPyroscopeDisabled())
+			require.NoError(t, err)
+			defer closer.Close()
+
+			ctx := otel.GetTextMapPropagator().Extract(context.Background(), propagation.MapCarrier{jaegerDebugIdHeader: "the-debug-id"})
+			_, span := otel.Tracer("test").Start(ctx, "root")
+			defer span.End()
+
+			wantOT := ""
+			if mode == "true" {
+				wantOT = "th:0"
+			}
+			require.True(t, span.SpanContext().IsSampled())
+			require.Equal(t, wantOT, span.SpanContext().TraceState().Get("ot"))
+		})
+	}
 }
 
 func saveEnvAndRestoreDeferred(vars ...string) func() {

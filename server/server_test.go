@@ -7,6 +7,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -757,6 +758,72 @@ func TestTLSServerWithInlineCerts(t *testing.T) {
 	require.NoError(t, err)
 	empty.Reset()
 	require.EqualValues(t, &empty, grpcRes)
+}
+
+func TestHTTPTLSServerRotatesCertificates(t *testing.T) {
+	var level log.Level
+	require.NoError(t, level.Set("info"))
+
+	genCerts := func() string {
+		dir := t.TempDir()
+		out, err := exec.Command("bash", filepath.Join("certs", "genCerts.sh"), dir, "1").CombinedOutput()
+		require.NoError(t, err, string(out))
+		return dir
+	}
+	copyPair := func(from, to string) {
+		for _, name := range []string{"server.crt", "server.key"} {
+			data, err := os.ReadFile(filepath.Join(from, name))
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(to, name), data, 0o600))
+		}
+	}
+
+	certsA, certsB, liveDir := genCerts(), genCerts(), t.TempDir()
+	copyPair(certsA, liveDir)
+
+	cfg := Config{
+		HTTPTLSConfig: TLSConfig{
+			TLSCertPath: filepath.Join(liveDir, "server.crt"),
+			TLSKeyPath:  filepath.Join(liveDir, "server.key"),
+		},
+		MetricsNamespace: "testing_tls_rotation",
+		LogLevel:         level,
+		Registerer:       prometheus.NewPedanticRegistry(),
+	}
+	setAutoAssignedPorts(DefaultNetwork, &cfg)
+
+	server, err := New(cfg)
+	require.NoError(t, err)
+
+	go func() {
+		require.NoError(t, server.Run())
+	}()
+	defer server.Shutdown()
+
+	// presentedCert returns the leaf certificate served on the HTTP listener.
+	// An empty serverName means the ClientHello carries no SNI, as when
+	// connecting to an IP address.
+	presentedCert := func(serverName string) string {
+		conn, err := tls.Dial("tcp", server.HTTPListenAddr().String(), &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // The test only inspects the served certificate.
+			ServerName:         serverName,
+		})
+		require.NoError(t, err)
+		defer conn.Close()
+		return fmt.Sprintf("%x", sha256.Sum256(conn.ConnectionState().PeerCertificates[0].Raw))
+	}
+
+	for name, serverName := range map[string]string{"without SNI": "", "with SNI": "localhost"} {
+		t.Run(name, func(t *testing.T) {
+			copyPair(certsA, liveDir)
+			before := presentedCert(serverName)
+
+			copyPair(certsB, liveDir)
+			after := presentedCert(serverName)
+
+			require.NotEqual(t, before, after, "HTTP server kept serving the old certificate after the files changed")
+		})
+	}
 }
 
 func TestTLSServerWithCurvePreferences(t *testing.T) {

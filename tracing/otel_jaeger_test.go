@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	tracesdk "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestParseJaegerTags(t *testing.T) {
@@ -70,6 +71,34 @@ func TestParseJaegerTags(t *testing.T) {
 	})
 }
 
+func TestOTelJaegerConfigNewSampler(t *testing.T) {
+	for _, tc := range []struct {
+		samplerType  string
+		samplerParam float64
+		wantDesc     string
+	}{
+		{samplerType: "", wantDesc: "AlwaysOnSampler"},
+		{samplerType: "const", samplerParam: 0, wantDesc: "AlwaysOffSampler"},
+		{samplerType: "const", samplerParam: 0.5, wantDesc: "AlwaysOnSampler"},
+		{samplerType: "const", samplerParam: 1, wantDesc: "AlwaysOnSampler"},
+		{samplerType: "probabilistic", samplerParam: 0.25, wantDesc: "TraceIDRatioBased{0.25}"},
+	} {
+		for _, probabilitySampling := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q %g/probability sampling %t", tc.samplerType, tc.samplerParam, probabilitySampling), func(t *testing.T) {
+				cfg := otelJaegerConfig{samplerType: tc.samplerType, samplerParam: tc.samplerParam}
+				sampler, err := cfg.newSampler("test-service", probabilitySampling)
+				require.NoError(t, err)
+				require.Equal(t, wantSamplerDescription(tc.wantDesc, probabilitySampling), sampler.Description())
+			})
+		}
+	}
+
+	t.Run("unknown sampler type", func(t *testing.T) {
+		_, err := otelJaegerConfig{samplerType: "unknown"}.newSampler("test-service", false)
+		require.EqualError(t, err, `unknown sampler type "unknown"`)
+	})
+}
+
 func TestJaegerDebugIDHandling(t *testing.T) {
 	resultFromInnerPropagator := tracesdk.SamplingResult{
 		Decision:   tracesdk.RecordOnly,
@@ -107,7 +136,7 @@ func TestJaegerDebugIDHandling(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			propagator := JaegerDebuggingPropagator{}
 			inner := mockSampler{resultFromInnerPropagator}
-			sampler := JaegerDebuggingSampler{inner}
+			sampler := JaegerDebuggingSampler{inner: inner}
 
 			ctx := context.Background()
 			carrier := propagation.HeaderCarrier(testCase.headers)
@@ -118,6 +147,84 @@ func TestJaegerDebugIDHandling(t *testing.T) {
 			}
 			result := sampler.ShouldSample(params)
 			require.Equal(t, testCase.expected, result)
+		})
+	}
+}
+
+func TestJaegerDebuggingSamplerThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		probabilitySampling bool
+		debugID             bool
+		parentTracestate    string // Tracestate of an unsampled remote parent; a root span when empty.
+		wantTracestate      string
+	}{
+		{
+			name:                "replaces threshold and keeps other keys",
+			probabilitySampling: true,
+			debugID:             true,
+			parentTracestate:    "vendor=value,ot=rv:abcdef01234567;th:8",
+			wantTracestate:      "ot=th:0;rv:abcdef01234567,vendor=value",
+		},
+		{
+			name:                "adds threshold",
+			probabilitySampling: true,
+			debugID:             true,
+			parentTracestate:    "ot=rv:abcdef01234567,vendor=value",
+			wantTracestate:      "ot=th:0;rv:abcdef01234567,vendor=value",
+		},
+		{
+			name:                "adds threshold to root span",
+			probabilitySampling: true,
+			debugID:             true,
+			wantTracestate:      "ot=th:0",
+		},
+		{
+			name:             "mode off replaces threshold",
+			debugID:          true,
+			parentTracestate: "ot=th:8,vendor=value",
+			wantTracestate:   "ot=th:0,vendor=value",
+		},
+		{
+			name:             "mode off adds no threshold",
+			debugID:          true,
+			parentTracestate: "ot=rv:abcdef01234567,vendor=value",
+			wantTracestate:   "ot=rv:abcdef01234567,vendor=value",
+		},
+		{
+			name:                "no debug id keeps threshold",
+			probabilitySampling: true,
+			parentTracestate:    "ot=th:8,vendor=value",
+			wantTracestate:      "ot=th:8,vendor=value",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tc.parentTracestate != "" {
+				parentTracestate, err := trace.ParseTraceState(tc.parentTracestate)
+				require.NoError(t, err)
+				ctx = trace.ContextWithRemoteSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+					TraceID:    trace.TraceID{1},
+					SpanID:     trace.SpanID{1},
+					TraceState: parentTracestate,
+				}))
+			}
+			headers := http.Header{}
+			if tc.debugID {
+				headers.Set(jaegerDebugIdHeader, "the-debug-id")
+			}
+			ctx = JaegerDebuggingPropagator{}.Extract(ctx, propagation.HeaderCarrier(headers))
+
+			// The inner sampler drops the span and returns the parent's tracestate.
+			sampler := JaegerDebuggingSampler{inner: tracesdk.ParentBased(tracesdk.NeverSample()), probabilitySampling: tc.probabilitySampling}
+			result := sampler.ShouldSample(tracesdk.SamplingParameters{ParentContext: ctx, TraceID: trace.TraceID{1}})
+
+			wantDecision := tracesdk.Drop
+			if tc.debugID {
+				wantDecision = tracesdk.RecordAndSample
+			}
+			require.Equal(t, wantDecision, result.Decision)
+			require.Equal(t, tc.wantTracestate, result.Tracestate.String())
 		})
 	}
 }

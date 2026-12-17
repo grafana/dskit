@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/failsafe-go/failsafe-go"
+	"github.com/failsafe-go/failsafe-go/adaptivethrottler"
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
 	"github.com/grafana/gomemcache/memcache"
@@ -147,6 +149,11 @@ type MemcachedClientConfig struct {
 	// in the cache client over.
 	FreeListShards int `yaml:"free_list_shards" category:"experimental"`
 
+	EnableDialThrottle                    bool
+	DialThrottleFailureRateThreshold      float64
+	DialThrottleMaxFailureRate            float64
+	DialThrottleFailureExecutionThreshold uint
+
 	// TLSEnabled enables connecting to Memcached with TLS.
 	TLSEnabled bool `yaml:"tls_enabled" category:"advanced"`
 
@@ -174,6 +181,11 @@ func (c *MemcachedClientConfig) RegisterFlagsWithPrefix(prefix string, f *flag.F
 	f.IntVar(&c.MaxGetMultiBatchSize, prefix+"max-get-multi-batch-size", 100, "The maximum number of keys a single underlying get operation should run. If more keys are specified, internally keys are split into multiple batches and fetched concurrently, honoring the max concurrency. If set to 0, the max batch size is unlimited.")
 	f.IntVar(&c.MaxItemSize, prefix+"max-item-size", 1024*1024, "The maximum size of an item stored in memcached, in bytes. Bigger items are not stored. If set to 0, no maximum size is enforced.")
 	f.IntVar(&c.FreeListShards, prefix+"free-list-shards", 1, "The number of shards to stripe the free list used for connections in the cache client over. Must be a power of 2. Increasing the number of shards reduces lock contention at the cost of higher or wasted memory.")
+
+	f.BoolVar(&c.EnableDialThrottle, prefix+"enable-dial-throttle", false, "")
+	f.Float64Var(&c.DialThrottleFailureRateThreshold, prefix+"dial-throttle-failure-rate-threshold", 0.1, "")
+	f.Float64Var(&c.DialThrottleMaxFailureRate, prefix+"dial-throttle-max-failure-rate", 0.95, "")
+	f.UintVar(&c.DialThrottleFailureExecutionThreshold, prefix+"dial-throttle-failure-execution-threshold", 10, "")
 
 	f.BoolVar(&c.TLSEnabled, prefix+"tls-enabled", false, "Enable connecting to Memcached with TLS.")
 	c.TLS.RegisterFlagsWithPrefix(prefix, f)
@@ -294,6 +306,11 @@ func NewMemcachedClientWithConfig(logger log.Logger, name string, config Memcach
 
 			return tls.DialWithDialer(base, network, address, cfg)
 		}
+	}
+
+	if config.EnableDialThrottle {
+		throttled := newThrottledDialer(config, client.DialTimeout)
+		client.DialTimeout = throttled.DialTimeout
 	}
 
 	if reg != nil {
@@ -1061,4 +1078,31 @@ func (c *MemcachedClient) resolveAddrs() error {
 	}
 
 	return c.selector.SetServers(servers...)
+}
+
+type throttledDialer struct {
+	wrapped   func(network, address string, timeout time.Duration) (net.Conn, error)
+	throttled adaptivethrottler.AdaptiveThrottler[net.Conn]
+}
+
+func newThrottledDialer(cfg MemcachedClientConfig, wrapped func(network, address string, timeout time.Duration) (net.Conn, error)) *throttledDialer {
+	var connErr *memcache.ConnectTimeoutError
+
+	throttled := adaptivethrottler.NewBuilder[net.Conn]().
+		HandleErrors(connErr).
+		WithFailureRateThreshold(cfg.DialThrottleFailureRateThreshold, cfg.DialThrottleFailureExecutionThreshold, time.Minute).
+		WithMaxRejectionRate(cfg.DialThrottleMaxFailureRate).
+		Build()
+
+	if wrapped == nil {
+		wrapped = net.DialTimeout
+	}
+
+	return &throttledDialer{wrapped: wrapped, throttled: throttled}
+}
+
+func (d *throttledDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	return failsafe.With(d.throttled).Get(func() (net.Conn, error) {
+		return d.wrapped(network, address, timeout)
+	})
 }

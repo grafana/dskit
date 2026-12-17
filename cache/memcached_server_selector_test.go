@@ -35,8 +35,11 @@ func BenchmarkMemcachedJumpHashSelector_PickServer(b *testing.B) {
 		"localhost:11230",
 	}
 
+	sorted, err := NewSortedServerList(servers...)
+	require.NoError(b, err)
+
 	selector := &MemcachedJumpHashSelector{}
-	require.NoError(b, selector.SetServers(servers...))
+	require.NoError(b, selector.SetServers(sorted))
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -53,8 +56,11 @@ func BenchmarkMemcachedJumpHashSelector_PickServerParallel(b *testing.B) {
 		servers = append(servers, "localhost:"+strconv.Itoa(port))
 	}
 
+	sorted, err := NewSortedServerList(servers...)
+	require.NoError(b, err)
+
 	selector := &MemcachedJumpHashSelector{}
-	require.NoError(b, selector.SetServers(servers...))
+	require.NoError(b, selector.SetServers(sorted))
 
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
@@ -77,7 +83,10 @@ func TestMemcachedJumpHashSelector_ZeroValue(t *testing.T) {
 		return nil
 	}))
 
-	require.NoError(t, selector.SetServers())
+	sorted, err := NewSortedServerList()
+	require.NoError(t, err)
+
+	require.NoError(t, selector.SetServers(sorted))
 	_, err = selector.PickServer("some-key")
 	require.ErrorIs(t, err, memcache.ErrNoServers)
 }
@@ -86,8 +95,11 @@ func TestMemcachedJumpHashSelector_ConcurrentSetServersAndReads(t *testing.T) {
 	small := []string{"127.0.0.1:11211", "127.0.0.1:11212"}
 	large := []string{"127.0.0.1:11211", "127.0.0.1:11212", "127.0.0.1:11213", "127.0.0.1:11214"}
 
+	sorted, err := NewSortedServerList(small...)
+	require.NoError(t, err)
+
 	selector := &MemcachedJumpHashSelector{}
-	require.NoError(t, selector.SetServers(small...))
+	require.NoError(t, selector.SetServers(sorted))
 
 	stop := make(chan struct{})
 	var readers sync.WaitGroup
@@ -131,7 +143,11 @@ func TestMemcachedJumpHashSelector_ConcurrentSetServersAndReads(t *testing.T) {
 		if i%2 == 1 {
 			servers = large
 		}
-		require.NoError(t, selector.SetServers(servers...))
+
+		sorted, err := NewSortedServerList(servers...)
+		require.NoError(t, err)
+
+		require.NoError(t, selector.SetServers(sorted))
 	}
 	close(stop)
 	readers.Wait()

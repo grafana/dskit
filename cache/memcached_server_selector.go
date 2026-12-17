@@ -5,9 +5,9 @@ package cache
 
 import (
 	"net"
+	"slices"
 
 	"github.com/cespare/xxhash/v2"
-	"github.com/facette/natsort"
 	"github.com/grafana/gomemcache/memcache"
 	"go.uber.org/atomic"
 )
@@ -24,30 +24,10 @@ type MemcachedJumpHashSelector struct {
 	addrs atomic.Pointer[[]net.Addr]
 }
 
-// SetServers changes a MemcachedJumpHashSelector's set of servers at
-// runtime and is safe for concurrent use by multiple goroutines.
-//
-// Each server is given equal weight. A server is given more weight
-// if it's listed multiple times.
-//
-// SetServers returns an error if any of the server names fail to
-// resolve. No attempt is made to connect to the server. If any
-// error occurs, no changes are made to the internal server list.
-//
-// To minimize the number of rehashes for keys when scaling the
-// number of servers in subsequent calls to SetServers, servers
-// are stored in natural sort order.
-func (s *MemcachedJumpHashSelector) SetServers(servers ...string) error {
-	sortedServers := make([]string, len(servers))
-	copy(sortedServers, servers)
-	natsort.Sort(sortedServers)
-
-	naddr, err := memcache.ResolveServers(sortedServers)
-	if err != nil {
-		return err
-	}
-
-	s.addrs.Store(&naddr)
+// SetServers changes a MemcachedJumpHashSelector's set of servers at runtime.
+func (s *MemcachedJumpHashSelector) SetServers(servers SortedServerList) error {
+	addrs := slices.Clone(servers.addrs)
+	s.addrs.Store(&addrs)
 	return nil
 }
 

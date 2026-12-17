@@ -18,10 +18,11 @@ const (
 )
 
 var (
-	ErrNotStored    = errors.New("item not stored")
-	ErrInvalidTTL   = errors.New("invalid TTL")
-	ErrCASConflict  = errors.New("compare-and-swap conflict")
-	ErrItemTooLarge = errors.New("item too large")
+	ErrNotStored          = errors.New("item not stored")
+	ErrInvalidTTL         = errors.New("invalid TTL")
+	ErrCASConflict        = errors.New("compare-and-swap conflict")
+	ErrItemTooLarge       = errors.New("item too large")
+	ErrConnectionRejected = errors.New("connection attempt rejected")
 )
 
 // Cache is a high level interface to interact with a cache.

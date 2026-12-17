@@ -23,19 +23,20 @@ const (
 	opFlush          = "flushall"
 	opCompareAndSwap = "compareswap"
 
-	reasonMaxItemSize     = "max-item-size"
-	reasonAsyncBufferFull = "async-buffer-full"
-	reasonMalformedKey    = "malformed-key"
-	reasonInvalidTTL      = "invalid-ttl"
-	reasonNotStored       = "not-stored"
-	reasonCASConflict     = "cas-conflict"
-	reasonCacheMiss       = "cache-miss"
-	reasonConnectTimeout  = "connect-timeout"
-	reasonTimeout         = "request-timeout"
-	reasonServerError     = "server-error"
-	reasonNetworkError    = "network-error"
-	reasonCanceled        = "canceled"
-	reasonOther           = "other"
+	reasonMaxItemSize      = "max-item-size"
+	reasonAsyncBufferFull  = "async-buffer-full"
+	reasonMalformedKey     = "malformed-key"
+	reasonInvalidTTL       = "invalid-ttl"
+	reasonNotStored        = "not-stored"
+	reasonCASConflict      = "cas-conflict"
+	reasonCacheMiss        = "cache-miss"
+	reasonConnectRejection = "connect-rejection"
+	reasonConnectTimeout   = "connect-timeout"
+	reasonTimeout          = "request-timeout"
+	reasonServerError      = "server-error"
+	reasonNetworkError     = "network-error"
+	reasonCanceled         = "canceled"
+	reasonOther            = "other"
 
 	labelCacheName           = "name"
 	labelCacheBackend        = "backend"
@@ -101,6 +102,7 @@ func newClientMetrics(reg prometheus.Registerer) *clientMetrics {
 		Help: "Total number of operations against cache that failed.",
 	}, []string{"operation", "reason"})
 	for _, op := range []string{opGetMulti, opAdd, opSet, opSetMulti, opDelete, opIncrement, opDecrement, opFlush, opTouch, opCompareAndSwap} {
+		cm.failures.WithLabelValues(op, reasonConnectRejection)
 		cm.failures.WithLabelValues(op, reasonConnectTimeout)
 		cm.failures.WithLabelValues(op, reasonTimeout)
 		cm.failures.WithLabelValues(op, reasonMalformedKey)
@@ -205,6 +207,8 @@ func errorReason(err error) string {
 		}
 
 		return reasonNetworkError
+	case errors.Is(err, ErrConnectionRejected):
+		return reasonConnectRejection
 	case errors.Is(err, ErrNotStored):
 		return reasonNotStored
 	case errors.Is(err, ErrCASConflict):

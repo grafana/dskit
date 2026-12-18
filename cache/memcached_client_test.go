@@ -22,63 +22,12 @@ import (
 
 func TestMemcachedClient_SetAsync(t *testing.T) {
 	t.Run("with non-zero TTL", func(t *testing.T) {
-		client, _, err := setupDefaultMemcachedClient(t)
-		require.NoError(t, err)
-		client.SetAsync("foo", []byte("bar"), 10*time.Second)
-		require.NoError(t, client.wait())
-
-		ctx := context.Background()
-		res := client.GetMulti(ctx, []string{"foo"})
-		require.Equal(t, map[string][]byte{"foo": []byte("bar")}, res)
-	})
-
-	t.Run("with truncated zero TTL", func(t *testing.T) {
-		client, _, err := setupDefaultMemcachedClient(t)
-		require.NoError(t, err)
-		client.SetAsync("foo", []byte("bar"), 100*time.Millisecond)
-		require.NoError(t, client.wait())
-
-		ctx := context.Background()
-		res := client.GetMulti(ctx, []string{"foo"})
-		require.Empty(t, res)
-	})
-
-	t.Run("with zero TTL", func(t *testing.T) {
-		client, _, err := setupDefaultMemcachedClient(t)
-		require.NoError(t, err)
-		client.SetAsync("foo", []byte("bar"), 0)
-		require.NoError(t, client.wait())
-
-		ctx := context.Background()
-		res := client.GetMulti(ctx, []string{"foo"})
-		require.Equal(t, map[string][]byte{"foo": []byte("bar")}, res)
-	})
-}
-
-func TestMemcachedClient_SetAsync_Batching(t *testing.T) {
-	cfg := MemcachedClientConfig{
-		Addresses:                     []string{"localhost"},
-		AsyncBufferBatchEnabled:       true,
-		MaxAsyncBufferSize:            128,
-		MaxAsyncConcurrency:           1,
-		MaxAsyncBufferServerBatchSize: 64,
-		MaxAsyncBufferBatchAge:        time.Second,
-		MaxAsyncBufferBatchItems:      1024,
-		MaxAsyncBufferBatchSize:       16 * 1024 * 1024,
-	}
-
-	// Run the following tests with synctest because we can't use
-	// the client.wait() method to ensure entries in the async queue
-	// are flushed by the time we assert their results. Instead, just
-	// wait long enough to make sure a batch has been flushed.
-
-	t.Run("with non-zero TTL", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			client, _, err := setupMemcachedClient(t, cfg)
+			client, _, err := setupDefaultMemcachedClient(t)
 			require.NoError(t, err)
 
 			client.SetAsync("foo", []byte("bar"), 300*time.Second)
-			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+			time.Sleep(10 * client.config.MaxAsyncBufferBatchAge)
 
 			ctx := context.Background()
 			res := client.GetMulti(ctx, []string{"foo"})
@@ -88,11 +37,11 @@ func TestMemcachedClient_SetAsync_Batching(t *testing.T) {
 
 	t.Run("with truncated zero TTL", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			client, _, err := setupMemcachedClient(t, cfg)
+			client, _, err := setupDefaultMemcachedClient(t)
 			require.NoError(t, err)
 
 			client.SetAsync("foo", []byte("bar"), 500*time.Millisecond)
-			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+			time.Sleep(10 * client.config.MaxAsyncBufferBatchAge)
 
 			ctx := context.Background()
 			res := client.GetMulti(ctx, []string{"foo"})
@@ -102,11 +51,11 @@ func TestMemcachedClient_SetAsync_Batching(t *testing.T) {
 
 	t.Run("with zero TTL", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			client, _, err := setupMemcachedClient(t, cfg)
+			client, _, err := setupDefaultMemcachedClient(t)
 			require.NoError(t, err)
 
 			client.SetAsync("foo", []byte("bar"), time.Duration(0))
-			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+			time.Sleep(10 * client.config.MaxAsyncBufferBatchAge)
 
 			ctx := context.Background()
 			res := client.GetMulti(ctx, []string{"foo"})
@@ -116,11 +65,11 @@ func TestMemcachedClient_SetAsync_Batching(t *testing.T) {
 
 	t.Run("with invalid key", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			client, _, err := setupMemcachedClient(t, cfg)
+			client, _, err := setupDefaultMemcachedClient(t)
 			require.NoError(t, err)
 
 			client.SetAsync("foo bar", []byte("bar"), 300*time.Second)
-			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+			time.Sleep(10 * client.config.MaxAsyncBufferBatchAge)
 
 			ctx := context.Background()
 			res := client.GetMulti(ctx, []string{"foo bar"})
@@ -133,11 +82,11 @@ func TestMemcachedClient_SetAsync_Batching(t *testing.T) {
 
 	t.Run("with invalid shard key", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			client, _, err := setupMemcachedClient(t, cfg)
+			client, _, err := setupDefaultMemcachedClient(t)
 			require.NoError(t, err)
 
 			client.SetAsync("foo", []byte("bar"), 300*time.Second, WithShardKey("invalid shard"))
-			time.Sleep(10 * cfg.MaxAsyncBufferBatchAge)
+			time.Sleep(10 * client.config.MaxAsyncBufferBatchAge)
 
 			ctx := context.Background()
 			res := client.GetMulti(ctx, []string{"foo"}, WithShardKey("invalid shard"))
@@ -230,14 +179,15 @@ func TestMemcachedClient_GetMulti(t *testing.T) {
 		client.config.MaxGetMultiBatchSize = 2
 
 		require.NoError(t, err)
-		client.SetMultiAsync(map[string][]byte{
+		for k, v := range map[string][]byte{
 			"foo1": []byte("bar1"),
 			"foo2": []byte("bar2"),
 			"foo3": []byte("bar3"),
 			"foo4": []byte("bar4"),
 			"foo5": []byte("bar5"),
-		}, 10*time.Second)
-		require.NoError(t, client.wait())
+		} {
+			require.NoError(t, client.Set(t.Context(), k, v, 10*time.Second))
+		}
 
 		ctx := context.Background()
 		res := client.GetMulti(ctx, []string{"foo1", "foo2", "foo3", "foo4", "foo5"})
@@ -518,9 +468,8 @@ func TestMemcachedClient_FlushAll(t *testing.T) {
 
 	keys := []string{"foo", "bar"}
 	expiration := 10 * time.Second
-
-	client.SetMultiAsync(map[string][]byte{"foo": []byte("bar"), "bar": []byte("baz")}, expiration)
-	require.NoError(t, client.wait())
+	require.NoError(t, client.Set(t.Context(), "foo", []byte("bar"), expiration))
+	require.NoError(t, client.Set(t.Context(), "bar", []byte("baz"), expiration))
 
 	// Verify that the data is initially present
 	tmpRes := client.GetMulti(context.Background(), keys)
@@ -581,13 +530,13 @@ func TestMemcachedClient_WithShardKey(t *testing.T) {
 				},
 			},
 			"SetAsync passes the shard key": {
-				method: "Set", calls: 1,
+				method: "SetMulti", calls: 1,
 				call: func(_ *testing.T, c *MemcachedClient) {
 					c.SetAsync("foo", []byte("1"), time.Minute, withShardKey)
 				},
 			},
 			"SetMultiAsync passes the shard key for every key": {
-				method: "Set", calls: 2,
+				method: "SetMulti", calls: 1,
 				call: func(_ *testing.T, c *MemcachedClient) {
 					c.SetMultiAsync(map[string][]byte{"foo": []byte("1"), "bar": []byte("2")}, time.Minute, withShardKey)
 				},
@@ -658,18 +607,23 @@ func TestMemcachedClient_WithShardKey(t *testing.T) {
 
 		for name, tc := range tests {
 			t.Run(name, func(t *testing.T) {
-				client, backend, err := setupDefaultMemcachedClient(t)
-				require.NoError(t, err)
-				backend.values["foo"] = &memcache.Item{Key: "foo", Value: []byte("1")}
+				synctest.Test(t, func(t *testing.T) {
+					client, backend, err := setupDefaultMemcachedClient(t)
+					require.NoError(t, err)
+					backend.values["foo"] = &memcache.Item{Key: "foo", Value: []byte("1")}
 
-				tc.call(t, client)
-				require.NoError(t, client.wait())
+					tc.call(t, client)
 
-				calls := backend.callsTo(tc.method)
-				require.Len(t, calls, tc.calls)
-				for _, call := range calls {
-					require.Equal(t, "object-a", call.shardKey)
-				}
+					// Sleep here so that we are guaranteed any async operations have made it
+					// to the backend.
+					time.Sleep(10 * client.config.MaxAsyncBufferBatchAge)
+
+					calls := backend.callsTo(tc.method)
+					require.Len(t, calls, tc.calls)
+					for _, call := range calls {
+						require.Equal(t, "object-a", call.shardKey)
+					}
+				})
 			})
 		}
 	})
@@ -826,9 +780,13 @@ func setupMemcachedClient(t *testing.T, cfg MemcachedClientConfig) (*MemcachedCl
 
 func setupDefaultMemcachedClient(t *testing.T) (*MemcachedClient, *mockMemcachedClientBackend, error) {
 	cfg := MemcachedClientConfig{
-		Addresses:           []string{"localhost"},
-		MaxAsyncConcurrency: 1,
-		MaxAsyncBufferSize:  10,
+		Addresses:                     []string{"localhost"},
+		MaxAsyncBufferSize:            128,
+		MaxAsyncConcurrency:           1,
+		MaxAsyncBufferServerBatchSize: 32,
+		MaxAsyncBufferBatchAge:        time.Second,
+		MaxAsyncBufferBatchItems:      1024,
+		MaxAsyncBufferBatchSize:       16 * 1024 * 1024,
 	}
 
 	return setupMemcachedClient(t, cfg)
@@ -857,8 +815,20 @@ func newMockMemcachedClientBackend() *mockMemcachedClientBackend {
 	}
 }
 
-// record tracks a call with the shard key that opts set.
-func (m *mockMemcachedClientBackend) record(method string, opts []memcache.Option) {
+// recordItems tracks a call with the shard key on the first item.
+func (m *mockMemcachedClientBackend) recordItems(method string, items []*memcache.Item) {
+	var shardKey string
+	if len(items) > 0 {
+		shardKey = items[0].ShardKey
+	}
+
+	m.callsMtx.Lock()
+	defer m.callsMtx.Unlock()
+	m.calls = append(m.calls, backendCall{method: method, shardKey: shardKey})
+}
+
+// recordOptions tracks a call with the shard key that opts set.
+func (m *mockMemcachedClientBackend) recordOptions(method string, opts []memcache.Option) {
 	options := &memcache.Options{}
 	for _, opt := range opts {
 		opt(options)
@@ -884,7 +854,7 @@ func (m *mockMemcachedClientBackend) callsTo(method string) []backendCall {
 }
 
 func (m *mockMemcachedClientBackend) GetMulti(ctx context.Context, keys []string, opts ...memcache.Option) (map[string]*memcache.Item, error) {
-	m.record("GetMulti", opts)
+	m.recordOptions("GetMulti", opts)
 
 	options := &memcache.Options{}
 	for _, opt := range opts {
@@ -918,7 +888,10 @@ func (m *mockMemcachedClientBackend) SetMulti(items []*memcache.Item, opts ...me
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("SetMulti", opts)
+	// The MemcachedClient uses options passed to its SetAsync or SetMultiAsync to pick a shard
+	// key which is then set directly on each memcache.Item which is then batched and sent to
+	// the backend. Thus, we record the shard key based on the items passed here, not options.
+	m.recordItems("SetMulti", items)
 	for i := range items {
 		m.store(items[i])
 	}
@@ -930,7 +903,7 @@ func (m *mockMemcachedClientBackend) Set(item *memcache.Item, opts ...memcache.O
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("Set", opts)
+	m.recordOptions("Set", opts)
 	m.store(item)
 	return nil
 }
@@ -939,7 +912,7 @@ func (m *mockMemcachedClientBackend) Add(item *memcache.Item, opts ...memcache.O
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("Add", opts)
+	m.recordOptions("Add", opts)
 	if _, ok := m.values[item.Key]; ok {
 		return memcache.ErrNotStored
 	}
@@ -952,7 +925,7 @@ func (m *mockMemcachedClientBackend) Delete(key string, opts ...memcache.Option)
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("Delete", opts)
+	m.recordOptions("Delete", opts)
 	delete(m.values, key)
 	return nil
 }
@@ -961,7 +934,7 @@ func (m *mockMemcachedClientBackend) Touch(key string, seconds int32, opts ...me
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("Touch", opts)
+	m.recordOptions("Touch", opts)
 	m.values[key].Expiration = seconds
 	return nil
 }
@@ -970,7 +943,7 @@ func (m *mockMemcachedClientBackend) Decrement(key string, delta uint64, opts ..
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("Decrement", opts)
+	m.recordOptions("Decrement", opts)
 	value, _ := strconv.ParseUint(string(m.values[key].Value), 10, 64)
 	value -= delta
 	m.values[key].Value = []byte(strconv.FormatUint(value, 10))
@@ -981,7 +954,7 @@ func (m *mockMemcachedClientBackend) Increment(key string, delta uint64, opts ..
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("Increment", opts)
+	m.recordOptions("Increment", opts)
 	value, _ := strconv.ParseUint(string(m.values[key].Value), 10, 64)
 	value += delta
 	m.values[key].Value = []byte(strconv.FormatUint(value, 10))
@@ -992,7 +965,7 @@ func (m *mockMemcachedClientBackend) CompareAndSwap(item *memcache.Item, opts ..
 	m.valuesMtx.Lock()
 	defer m.valuesMtx.Unlock()
 
-	m.record("CompareAndSwap", opts)
+	m.recordOptions("CompareAndSwap", opts)
 	current, ok := m.values[item.Key]
 	if !ok {
 		return memcache.ErrCacheMiss

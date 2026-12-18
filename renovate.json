@@ -57,13 +57,6 @@
       "constraintsFiltering": "strict"
     },
     {
-      "description": "Don't update replace directives",
-      "matchPackageNames": [
-        "github.com/hashicorp/memberlist"
-      ],
-      "enabled": false
-    },
-    {
       "description": "Update Go version everywhere at once: go.mod and GitHub Actions workflows",
       "matchDatasources": [
         "golang-version",

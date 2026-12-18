@@ -17,7 +17,7 @@ import (
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
 	"github.com/golang/snappy"
-	"github.com/hashicorp/memberlist"
+	"github.com/grafana/memberlist"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/atomic"
@@ -651,7 +651,7 @@ func (m *KV) starting(ctx context.Context) error {
 	// Wait for memberlist and broadcasts fields creation because
 	// memberlist may start calling delegate methods if it
 	// receives traffic.
-	// See https://godoc.org/github.com/hashicorp/memberlist#Delegate
+	// See https://pkg.go.dev/github.com/grafana/memberlist#Delegate
 	//
 	// Note: We cannot check for Starting state, as we want to use delegate during cluster joining process
 	// that happens in Starting state.
@@ -778,7 +778,7 @@ func (m *KV) GetListeningPort() int {
 }
 
 // JoinMembers joins the cluster with given members.
-// See https://godoc.org/github.com/hashicorp/memberlist#Memberlist.Join
+// See https://pkg.go.dev/github.com/grafana/memberlist#Memberlist.Join
 // This call is only valid after KV service has been started and is still running.
 func (m *KV) JoinMembers(members []string) (int, error) {
 	if m.State() != services.Running {

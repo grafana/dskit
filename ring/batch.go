@@ -114,13 +114,15 @@ func (o *DoBatchOptions) replaceZeroValuesWithDefaults() {
 func DoBatchWithOptions(ctx context.Context, op Operation, r DoBatchRing, keys []uint32, callback func(InstanceDesc, []int) error, o DoBatchOptions) error {
 	o.replaceZeroValuesWithDefaults()
 
-	if r.InstancesCount() <= 0 {
+	// The ring can change between calls. Use the count we checked for both size hints.
+	instanceCount := r.InstancesCount()
+	if instanceCount <= 0 {
 		o.Cleanup()
 		return fmt.Errorf("DoBatch: InstancesCount <= 0")
 	}
-	expectedTrackersPerInstance := len(keys) * (r.ReplicationFactor() + 1) / r.InstancesCount()
+	expectedTrackersPerInstance := len(keys) * (r.ReplicationFactor() + 1) / instanceCount
 	itemTrackers := make([]itemTracker, len(keys))
-	instances := make(map[string]instance, r.InstancesCount())
+	instances := make(map[string]instance, instanceCount)
 
 	var (
 		bufDescs [GetBufferSize]InstanceDesc

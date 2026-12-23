@@ -2,7 +2,7 @@ package memberlist
 
 import (
 	"github.com/go-kit/log"
-	"github.com/hashicorp/memberlist"
+	"github.com/grafana/memberlist"
 )
 
 // ringBroadcast implements memberlist.Broadcast interface, which is used by memberlist.TransmitLimitedQueue.

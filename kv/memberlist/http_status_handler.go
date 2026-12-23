@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hashicorp/memberlist"
+	"github.com/grafana/memberlist"
 )
 
 // HTTPStatusHandler is a http.Handler with status information about memberlist.

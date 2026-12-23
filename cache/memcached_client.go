@@ -9,10 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/facette/natsort"
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
 	"github.com/grafana/gomemcache/memcache"
@@ -54,19 +56,45 @@ type memcachedClientBackend interface {
 	FlushAll() error
 }
 
+// SortedServerList is a list of network addresses created from an ordered
+// list of cache server hostnames.
+type SortedServerList struct {
+	addrs []net.Addr
+}
+
+// NewSortedServerList sorts a list of server hostnames and resolves them
+// to net.Addr instances. The hostnames are sorted in natural order and it
+// is expected that hosts are added and removed from the end of the list
+// (such as in a Kubernetes stateful set). The resolved addresses are in the
+// same order as the hostnames.
+func NewSortedServerList(servers ...string) (SortedServerList, error) {
+	sorted := slices.Clone(servers)
+	natsort.Sort(sorted)
+
+	addrs, err := memcache.ResolveServers(sorted)
+	if err != nil {
+		return SortedServerList{}, err
+	}
+
+	return SortedServerList{addrs}, nil
+}
+
 // updatableServerSelector extends the interface used for picking a memcached server
 // for a key to allow servers to be updated at runtime. It allows the selector used
 // by the client to be mocked in tests.
 type updatableServerSelector interface {
 	memcache.ServerSelector
 
-	// SetServers changes a ServerSelector's set of servers at runtime
-	// and is safe for concurrent use by multiple goroutines.
-	//
-	// SetServers returns an error if any of the server names fail to
-	// resolve. No attempt is made to connect to the server. If any
-	// error occurs, no changes are made to the internal server list.
-	SetServers(servers ...string) error
+	//// SetServers changes a ServerSelector's set of servers at runtime
+	//// and is safe for concurrent use by multiple goroutines.
+	////
+	//// SetServers returns an error if any of the server names fail to
+	//// resolve. No attempt is made to connect to the server. If any
+	//// error occurs, no changes are made to the internal server list.
+	//SetServers(servers ...string) error
+
+	// TODO: docs
+	SetServers(servers SortedServerList) error
 }
 
 // MemcachedClientConfig is the config accepted by RemoteCacheClient.
@@ -139,6 +167,12 @@ type MemcachedClientConfig struct {
 	// connections in the cache client over to reduce lock contention.
 	FreeListStripes int `yaml:"free_list_stripes" category:"advanced"`
 
+	DialThrottleEnabled              bool          `yaml:"dial_throttle_enabled" category:"experimental"`
+	DialThrottlePeriod               time.Duration `yaml:"dial_throttle_period" category:"experimental"`
+	DialThrottleMaxRejectionRate     float64       `yaml:"dial_throttle_max_rejection_rate" category:"experimental"`
+	DialThrottleFailureRateThreshold float64       `yaml:"dial_throttle_failure_rate_threshold" category:"experimental"`
+	DialThrottleExecutionThreshold   uint          `yaml:"dial_throttle_execution_threshold" category:"experimental"`
+
 	// TLSEnabled enables connecting to Memcached with TLS.
 	TLSEnabled bool `yaml:"tls_enabled" category:"advanced"`
 
@@ -164,6 +198,12 @@ func (c *MemcachedClientConfig) RegisterFlagsWithPrefix(prefix string, f *flag.F
 	f.IntVar(&c.MaxGetMultiBatchSize, prefix+"max-get-multi-batch-size", 100, "The maximum number of keys a single underlying get operation should run. If more keys are specified, internally keys are split into multiple batches and fetched concurrently, honoring the max concurrency. If set to 0, the max batch size is unlimited.")
 	f.IntVar(&c.MaxItemSize, prefix+"max-item-size", 1024*1024, "The maximum size of an item stored in memcached, in bytes. Bigger items are not stored. If set to 0, no maximum size is enforced.")
 	f.IntVar(&c.FreeListStripes, prefix+"free-list-stripes", 16, "The number of stripes to split the free list used for connections in the cache client over. Must be a power of 2. Increasing the number of stripes reduces lock contention at the cost of marginally higher memory.")
+
+	f.BoolVar(&c.DialThrottleEnabled, prefix+"dial-throttle-enabled", false, "Enable throttling of connection attempts to individual servers when they begin to fail to avoid exhausting resources.")
+	f.DurationVar(&c.DialThrottlePeriod, prefix+"dial-throttle-period", 10*time.Second, "Window of time over which failures and success are counted for throttling.")
+	f.Float64Var(&c.DialThrottleMaxRejectionRate, prefix+"dial-throttle-max-rejection-rate", 0.95, "The maximum rate of connection attempts which may be rejected without trying to connect to a server. Must be between 0 and 1.")
+	f.Float64Var(&c.DialThrottleFailureRateThreshold, prefix+"dial-throttle-failure-rate-threshold", 0.1, "The rate of connection attempts that must fail before they begin to be throttled (rejected). Must be between 0 and 1.")
+	f.UintVar(&c.DialThrottleExecutionThreshold, prefix+"dial-throttle-execution-threshold", 10, "The number of connection attempts that must be made before we consider throttling them due to failures.")
 
 	f.BoolVar(&c.TLSEnabled, prefix+"tls-enabled", false, "Enable connecting to Memcached with TLS.")
 	c.TLS.RegisterFlagsWithPrefix(prefix, f)
@@ -207,6 +247,24 @@ func (c *MemcachedClientConfig) Validate() error {
 		return fmt.Errorf("%w: free-list-stripes must be positive", ErrMemcachedInvalidConfiguration)
 	}
 
+	if c.DialThrottleEnabled {
+		if c.DialThrottlePeriod <= time.Duration(0) {
+			return fmt.Errorf("%w: dial-throttle-period must be positive", ErrMemcachedInvalidConfiguration)
+		}
+
+		if !(c.DialThrottleMaxRejectionRate >= 0 && c.DialThrottleMaxRejectionRate <= 1) {
+			return fmt.Errorf("%w: dial-throttle-max-rejection-rate must be between 0.0 and 1.0", ErrMemcachedInvalidConfiguration)
+		}
+
+		if !(c.DialThrottleFailureRateThreshold >= 0 && c.DialThrottleFailureRateThreshold <= 1) {
+			return fmt.Errorf("%w: dial-throttle-failure-rate-threshold must be between 0.0 and 1.0", ErrMemcachedInvalidConfiguration)
+		}
+
+		if c.DialThrottleExecutionThreshold == 0 {
+			return fmt.Errorf("%w: dial-throttle-execution-threshold must be positive", ErrMemcachedInvalidConfiguration)
+		}
+	}
+
 	return nil
 }
 
@@ -223,6 +281,9 @@ type MemcachedClient struct {
 
 	// Address provider used to keep the memcached servers list updated.
 	addressProvider AddressProvider
+
+	// Dialer for new Memcached connections that applies error throttling.
+	dialer *throttledDialer
 
 	// Channel used to notify internal goroutines when they should quit.
 	stop chan struct{}
@@ -282,10 +343,23 @@ func NewMemcachedClientWithConfig(logger log.Logger, name string, config Memcach
 		}
 	}
 
+	var dialer *throttledDialer
+	if config.DialThrottleEnabled {
+		dialer = newThrottledDialer(
+			config.DialThrottlePeriod,
+			config.DialThrottleMaxRejectionRate,
+			config.DialThrottleFailureRateThreshold,
+			config.DialThrottleExecutionThreshold,
+			logger,
+			client.DialTimeout,
+		)
+		client.DialTimeout = dialer.DialTimeout
+	}
+
 	if reg != nil {
 		reg = prometheus.WrapRegistererWith(prometheus.Labels{labelCacheName: name}, reg)
 	}
-	mcClient, err := newMemcachedClient(logger, client, selector, config, reg, name)
+	mcClient, err := newMemcachedClient(logger, client, selector, dialer, config, reg, name)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +380,7 @@ func newMemcachedClient(
 	logger log.Logger,
 	client memcachedClientBackend,
 	selector updatableServerSelector,
+	dialer *throttledDialer,
 	config MemcachedClientConfig,
 	reg prometheus.Registerer,
 	name string,
@@ -335,6 +410,7 @@ func newMemcachedClient(
 		config:          config,
 		client:          client,
 		selector:        selector,
+		dialer:          dialer,
 		addressProvider: addressProvider,
 		stop:            make(chan struct{}, 1),
 		name:            name,
@@ -968,5 +1044,21 @@ func (c *MemcachedClient) resolveAddrs() error {
 		return fmt.Errorf("no memcached server addresses were resolved")
 	}
 
-	return c.selector.SetServers(servers...)
+	// Sort and resolve the list of servers once so that we make sure to pass
+	// the same servers to both the dialer and selector which each need a list
+	// of all hosts.
+	sorted, err := NewSortedServerList(servers...)
+	if err != nil {
+		return err
+	}
+
+	if c.dialer != nil {
+		// If we can't update the dialers, don't update the server selector either
+		// since we rely on them being in sync with each other.
+		if err = c.dialer.SetServers(sorted); err != nil {
+			return err
+		}
+	}
+
+	return c.selector.SetServers(sorted)
 }

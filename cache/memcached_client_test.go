@@ -217,6 +217,7 @@ func TestMemcachedClient_GetMultiWithError(t *testing.T) {
 					{addr: "127.0.0.1:11211"},
 				},
 			},
+			nil,
 			MemcachedClientConfig{
 				Addresses:           []string{"localhost"},
 				MaxAsyncConcurrency: 1,
@@ -248,6 +249,7 @@ func TestMemcachedClient_GetMultiWithError(t *testing.T) {
 					{addr: "127.0.0.1:11211"},
 				},
 			},
+			nil,
 			MemcachedClientConfig{
 				Addresses:            []string{"localhost"},
 				MaxAsyncConcurrency:  1,
@@ -355,6 +357,7 @@ func TestMemcachedClient_GetMultiWithCAS(t *testing.T) {
 					{addr: "127.0.0.1:11211"},
 				},
 			},
+			nil,
 			MemcachedClientConfig{
 				Addresses:           []string{"localhost"},
 				MaxAsyncConcurrency: 1,
@@ -439,6 +442,7 @@ func TestMemcachedClient_CompareAndSwap(t *testing.T) {
 					{addr: "127.0.0.1:11211"},
 				},
 			},
+			nil,
 			MemcachedClientConfig{
 				Addresses:           []string{"localhost"},
 				MaxAsyncConcurrency: 1,
@@ -678,6 +682,7 @@ func TestMemcachedClient_WithShardKey(t *testing.T) {
 				log.NewNopLogger(),
 				backend,
 				selector,
+				nil,
 				MemcachedClientConfig{
 					Addresses:            []string{"localhost"},
 					MaxAsyncConcurrency:  1,
@@ -725,6 +730,7 @@ func BenchmarkMemcachedClient_sortKeysByServer(b *testing.B) {
 		log.NewNopLogger(),
 		newMockMemcachedClientBackend(),
 		mockSelector,
+		nil,
 		MemcachedClientConfig{
 			Addresses:           []string{"localhost"},
 			MaxAsyncConcurrency: 1,
@@ -766,6 +772,7 @@ func setupMemcachedClient(t *testing.T, cfg MemcachedClientConfig) (*MemcachedCl
 				},
 			},
 		},
+		nil,
 		cfg,
 		prometheus.NewPedanticRegistry(),
 		"test",
@@ -1049,7 +1056,7 @@ func (s *mockServerSelector) Each(f func(net.Addr) error) error {
 
 	return nil
 }
-func (s *mockServerSelector) SetServers(_ ...string) error {
+func (s *mockServerSelector) SetServers(_ SortedServerList) error {
 	return nil
 }
 

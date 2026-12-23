@@ -11,16 +11,16 @@ PROTO_GOS := $(patsubst %.proto,%.pb.go,$(PROTO_DEFS))
 # If you need windows for some reason it's at https://github.com/protocolbuffers/protobuf/releases/download/$(PROTO_VERSION)/protoc-$(PROTO_VERSION:v%=%)-win32.zip
 UNAME_S := $(shell uname -s)
 # renovate: datasource=github-release-attachments depName=protocolbuffers/protobuf
-PROTO_VERSION := v37.0
+PROTO_VERSION := v37.1
 # Pinned SHA256 hashes for the protoc archives. Maintained by Renovate via the
 # github-release-attachments datasource: the digestVersion= marker pins each
 # digest to its release tag, and Renovate identifies which release asset each
 # SHA fingerprints (linux-x86_64 vs osx-x86_64) by hashing the assets, so a
 # version bump rewrites the marker and both SHAs in lockstep.
-# renovate: datasource=github-release-attachments depName=protocolbuffers/protobuf digestVersion=v37.0
-PROTO_ZIP_SHA256_LINUX  := afa8f4004b4c8f446c03359258f6819d57bf061e6a92d5d52b42949a28c6ba88
-# renovate: datasource=github-release-attachments depName=protocolbuffers/protobuf digestVersion=v37.0
-PROTO_ZIP_SHA256_DARWIN := 2ae4e1a0ca71e5739b744671869cce9fde774191d49da2fe88a945c2f8429cea
+# renovate: datasource=github-release-attachments depName=protocolbuffers/protobuf digestVersion=v37.1
+PROTO_ZIP_SHA256_LINUX  := 46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8
+# renovate: datasource=github-release-attachments depName=protocolbuffers/protobuf digestVersion=v37.1
+PROTO_ZIP_SHA256_DARWIN := 47eb86a5ea0eed207916b81534774ab046036a66c2678cc3c2310c41cda9c2ed
 PROTO_PATH := https://github.com/protocolbuffers/protobuf/releases/download/$(PROTO_VERSION)/
 ifeq ($(UNAME_S), Linux)
 	PROTO_ZIP=protoc-$(PROTO_VERSION:v%=%)-linux-x86_64.zip

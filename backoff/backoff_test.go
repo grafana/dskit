@@ -2,7 +2,9 @@ package backoff
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pkg/errors"
@@ -168,4 +170,67 @@ func TestBackoff_ErrAndErrCause(t *testing.T) {
 			require.Equal(t, testData.expectedErrCause, b.ErrCause())
 		})
 	}
+}
+
+func TestBackoff_MaxRetriesCountsRetries(t *testing.T) {
+	for _, maxRetries := range []int{1, 3} {
+		b := New(context.Background(), Config{MaxRetries: maxRetries})
+		attempts := 0
+		for b.Ongoing() {
+			attempts++
+			require.NoError(t, b.Err())
+			b.Wait()
+			require.LessOrEqual(t, attempts, maxRetries+1)
+		}
+		require.Equal(t, maxRetries+1, attempts)
+		require.Equal(t, maxRetries, b.NumRetries())
+		require.EqualError(t, b.Err(), fmt.Sprintf("terminated after %d retries", maxRetries))
+		b.Reset()
+		require.True(t, b.Ongoing())
+		require.Zero(t, b.NumRetries())
+		require.NoError(t, b.Err())
+	}
+}
+
+func TestBackoff_NextDelayRespectsRetryLimit(t *testing.T) {
+	b := New(context.Background(), Config{MinBackoff: time.Second, MaxBackoff: time.Second, MaxRetries: 1})
+	require.Equal(t, time.Second, b.NextDelay())
+	require.True(t, b.Ongoing(), "the first retry should be allowed")
+	require.NoError(t, b.Err())
+	require.Zero(t, b.NextDelay(), "the failed final attempt should not request another delay")
+	require.False(t, b.Ongoing())
+	require.Equal(t, 1, b.NumRetries())
+}
+
+func TestBackoff_UnlimitedRetriesAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := New(ctx, Config{})
+	for i := 0; i < 20; i++ {
+		require.True(t, b.Ongoing())
+		b.Wait()
+	}
+	require.Equal(t, 20, b.NumRetries())
+	require.NoError(t, b.Err())
+	cancel()
+	require.False(t, b.Ongoing())
+	require.ErrorIs(t, b.Err(), context.Canceled)
+}
+
+func TestBackoff_WaitDoesNotSleepAfterFinalAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := New(context.Background(), Config{
+			MinBackoff: time.Millisecond,
+			MaxBackoff: time.Millisecond,
+			MaxRetries: 1,
+		})
+		start := time.Now()
+		attempts := 0
+		for b.Ongoing() {
+			attempts++
+			b.Wait()
+		}
+		require.Equal(t, 2, attempts)
+		require.Equal(t, time.Millisecond, time.Since(start))
+	})
 }

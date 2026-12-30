@@ -1338,6 +1338,27 @@ func TestMemberlist_AbortIfFastJoinFailsAtStartup(t *testing.T) {
 	})
 }
 
+func TestMemberlist_joinMembersWithRetriesPreservesAttemptLimit(t *testing.T) {
+	for _, attempts := range []int{1, 3} {
+		t.Run(fmt.Sprint(attempts), func(t *testing.T) {
+			var cfg KVConfig
+			flagext.DefaultValues(&cfg)
+			cfg.MinJoinBackoff = time.Millisecond
+			cfg.MaxJoinBackoff = time.Millisecond
+			resolves := 0
+			dns := newDNSProviderMock(func(_ []string) ([]string, error) {
+				resolves++
+				return nil, nil
+			})
+			mkv := NewKV(cfg, log.NewNopLogger(), dns, prometheus.NewPedanticRegistry())
+			reached, err := mkv.joinMembersWithRetries(context.Background(), []string{"dns+memberlist.cluster"}, attempts, log.NewNopLogger())
+			require.Error(t, err)
+			require.Zero(t, reached)
+			require.Equal(t, attempts, resolves)
+		})
+	}
+}
+
 func TestMemberlist_discoverMembersWithRetries(t *testing.T) {
 	var (
 		cfg         KVConfig
@@ -1364,7 +1385,7 @@ func TestMemberlist_discoverMembersWithRetries(t *testing.T) {
 			expectedAddrs:      addrsMocked,
 		},
 		"all resolutions fail": {
-			numResolveFailures: cfg.discoverMembersBackoff.MaxRetries,
+			numResolveFailures: cfg.discoverMembersBackoff.MaxRetries + 1,
 			expectedErr:        errMocked,
 		},
 	}
@@ -1387,7 +1408,7 @@ func TestMemberlist_discoverMembersWithRetries(t *testing.T) {
 
 			if testData.expectedErr != nil {
 				require.EqualError(t, err, errMocked.Error())
-				require.Equal(t, cfg.discoverMembersBackoff.MaxRetries, currResolveFailures)
+				require.Equal(t, cfg.discoverMembersBackoff.MaxRetries+1, currResolveFailures)
 			} else {
 				require.NoError(t, err)
 			}

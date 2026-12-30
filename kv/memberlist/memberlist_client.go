@@ -276,7 +276,7 @@ func (cfg *KVConfig) RegisterFlagsWithPrefix(f *flag.FlagSet, prefix string) {
 	cfg.discoverMembersBackoff = backoff.Config{
 		MinBackoff: 100 * time.Millisecond,
 		MaxBackoff: 5 * time.Second,
-		MaxRetries: 10,
+		MaxRetries: 9, // Ten total attempts, including the initial lookup.
 	}
 }
 
@@ -857,11 +857,16 @@ func (m *KV) joinMembersOnStartup(ctx context.Context) bool {
 // This helps when the list of members is big and by the time we reach the end the originally resolved addresses may be obsolete.
 // joinMembersWithRetries returns an error iff it couldn't successfully join any node OR the context was cancelled.
 func (m *KV) joinMembersWithRetries(ctx context.Context, members []string, numAttempts int, logger log.Logger) (int, error) {
+	// Keep this caller's existing total-attempt limit. Zero means unlimited.
+	maxRetries := numAttempts
+	if numAttempts > 1 {
+		maxRetries = numAttempts - 1
+	}
 	var (
 		cfg = backoff.Config{
 			MinBackoff: m.cfg.MinJoinBackoff,
 			MaxBackoff: m.cfg.MaxJoinBackoff,
-			MaxRetries: numAttempts,
+			MaxRetries: maxRetries,
 		}
 		boff               = backoff.New(ctx, cfg)
 		err                error
@@ -877,6 +882,11 @@ func (m *KV) joinMembersWithRetries(ctx context.Context, members []string, numAt
 			break
 		}
 		level.Warn(logger).Log("msg", "joining memberlist cluster", "attempts", boff.NumRetries()+1, "max_attempts", numAttempts, "err", err)
+		// A single attempt allows no retries, which cannot be expressed as
+		// MaxRetries=0 because that means unlimited retries.
+		if numAttempts == 1 {
+			break
+		}
 	}
 	if err == nil && boff.Err() != nil {
 		err = fmt.Errorf("joining memberlist: %w", boff.Err())
@@ -990,7 +1000,7 @@ func (m *KV) discoverMembers(ctx context.Context, members []string) ([]string, e
 	return ms, err
 }
 
-// Like discoverMembers() but retries (up to 10 times) on error.
+// Like discoverMembers() but retries on error (ten total attempts by default).
 func (m *KV) discoverMembersWithRetries(ctx context.Context, members []string) ([]string, error) {
 	boff := backoff.New(ctx, m.cfg.discoverMembersBackoff)
 

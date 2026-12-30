@@ -12,7 +12,7 @@ import (
 type Config struct {
 	MinBackoff time.Duration `yaml:"min_period" category:"advanced"`  // start backoff at this level
 	MaxBackoff time.Duration `yaml:"max_period" category:"advanced"`  // increase exponentially to this level
-	MaxRetries int           `yaml:"max_retries" category:"advanced"` // give up after this many; zero means infinite retries
+	MaxRetries int           `yaml:"max_retries" category:"advanced"` // retries after the initial attempt; zero means infinite retries
 }
 
 // RegisterFlagsWithPrefix for Config.
@@ -27,6 +27,7 @@ type Backoff struct {
 	cfg          Config
 	ctx          context.Context
 	numRetries   int
+	exhausted    bool
 	nextDelayMin time.Duration
 	nextDelayMax time.Duration
 }
@@ -44,14 +45,16 @@ func New(ctx context.Context, cfg Config) *Backoff {
 // Reset the Backoff back to its initial condition
 func (b *Backoff) Reset() {
 	b.numRetries = 0
+	b.exhausted = false
 	b.nextDelayMin = b.cfg.MinBackoff
 	b.nextDelayMax = doubleDuration(b.cfg.MinBackoff, b.cfg.MaxBackoff)
 }
 
 // Ongoing returns true if caller should keep going
 func (b *Backoff) Ongoing() bool {
-	// Stop if Context has errored or max retry count is exceeded
-	return b.ctx.Err() == nil && (b.cfg.MaxRetries == 0 || b.numRetries < b.cfg.MaxRetries)
+	// The initial attempt is not a retry. After requesting the last allowed
+	// delay, the caller still has one attempt to make.
+	return b.ctx.Err() == nil && b.cfg.MaxRetries >= 0 && !b.exhausted
 }
 
 // Err returns the reason for terminating the backoff, or nil if it didn't terminate.
@@ -59,7 +62,7 @@ func (b *Backoff) Err() error {
 	if b.ctx.Err() != nil {
 		return b.ctx.Err()
 	}
-	if b.cfg.MaxRetries != 0 && b.numRetries >= b.cfg.MaxRetries {
+	if b.cfg.MaxRetries < 0 || b.exhausted {
 		return fmt.Errorf("terminated after %d retries", b.numRetries)
 	}
 	return nil
@@ -79,8 +82,8 @@ func (b *Backoff) NumRetries() int {
 	return b.numRetries
 }
 
-// Wait sleeps for the backoff time then increases the retry count and backoff time
-// Returns immediately if Context is terminated
+// Wait increases the retry count and sleeps for the backoff time.
+// It returns immediately if the context is terminated or there are no retries left.
 func (b *Backoff) Wait() {
 	// Increase the number of retries and get the next delay
 	sleepTime := b.NextDelay()
@@ -96,7 +99,13 @@ func (b *Backoff) Wait() {
 	}
 }
 
+// NextDelay returns the delay before the next retry, or zero and
+// marks the backoff exhausted if the retry limit has been reached.
 func (b *Backoff) NextDelay() time.Duration {
+	if b.cfg.MaxRetries != 0 && b.numRetries >= b.cfg.MaxRetries {
+		b.exhausted = true
+		return 0
+	}
 	b.numRetries++
 
 	// Handle the edge case where the min and max have the same value

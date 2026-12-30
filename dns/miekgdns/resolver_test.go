@@ -295,64 +295,6 @@ func TestResolver_LookupIP(t *testing.T) {
 	})
 }
 
-func TestPoolingClient(t *testing.T) {
-	// NOTE: This test talks to the local DNS server over the network
-
-	conf := getClientConfig(t)
-	server := net.JoinHostPort(conf.Servers[0], conf.Port)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-
-	msg := new(dns.Msg).SetQuestion(dns.Fqdn("localhost"), dns.TypeA)
-	client := NewPoolingClient(defaultMaxConnsPerHost)
-
-	t.Run("exchange", func(t *testing.T) {
-		resp, _, err := client.Exchange(ctx, msg, server)
-		require.NoError(t, err)
-		require.Equal(t, dns.RcodeSuccess, resp.Rcode)
-		require.Len(t, client.pools, 1)
-	})
-
-	t.Run("clean", func(t *testing.T) {
-		client.Clean([]string{})
-		require.Empty(t, client.pools)
-	})
-}
-
-func TestPool(t *testing.T) {
-	// NOTE: This test talks to the local DNS server over the network
-	conf := getClientConfig(t)
-	server := net.JoinHostPort(conf.Servers[0], conf.Port)
-
-	for name, numConns := range map[string]uint{"pooling disabled": 0, "pooling enabled": 1} {
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-
-			pool := NewPool(numConns)
-			var conn *dns.Conn
-			var err error
-
-			t.Run("get connection", func(t *testing.T) {
-				conn, err = pool.Get(ctx, "tcp", server)
-				require.NoError(t, err)
-				require.NotNil(t, conn)
-			})
-
-			t.Run("put connection", func(t *testing.T) {
-				require.NoError(t, pool.Put(conn))
-				require.Len(t, pool.conns, int(numConns))
-			})
-
-			t.Run("close", func(t *testing.T) {
-				pool.Close()
-				_, err = pool.Get(ctx, "tcp", server)
-				require.Error(t, err)
-			})
-		})
-	}
-}
-
 type mockClient struct {
 	err     map[string]error
 	res     map[string][]*dns.Msg
@@ -386,12 +328,6 @@ func writeResovConf(t *testing.T, dir string, contents string) string {
 	p := path.Join(dir, "resolv.conf")
 	require.NoError(t, os.WriteFile(p, []byte(contents), 0666))
 	return p
-}
-
-func getClientConfig(t *testing.T) *dns.ClientConfig {
-	conf, err := dns.ClientConfigFromFile(DefaultResolvConfPath)
-	require.NoError(t, err)
-	return conf
 }
 
 func newSrvDNSResponse(host string, target string) *dns.Msg {

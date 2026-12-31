@@ -199,6 +199,11 @@ func (om *Manager) starting(ctx context.Context) error {
 		return nil
 	}
 
+	// A non-positive period would make time.NewTicker panic in loop.
+	if om.cfg.ReloadPeriod <= 0 {
+		return fmt.Errorf("reload period must be greater than 0, got %s", om.cfg.ReloadPeriod)
+	}
+
 	return errors.Wrap(om.loadConfig(ctx, true), "failed to load runtime config")
 }
 

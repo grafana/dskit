@@ -1703,3 +1703,24 @@ func TestManager_InvalidSourceRegistersNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestManager_StartRejectsNonPositiveReloadPeriod(t *testing.T) {
+	tempFiles, err := generateRuntimeFiles(t, []string{`overrides:
+  user1:
+    limit2: 150`})
+	require.NoError(t, err)
+
+	for _, period := range []time.Duration{0, -time.Second} {
+		t.Run(period.String(), func(t *testing.T) {
+			manager, err := New(Config{
+				ReloadPeriod: period,
+				LoadPath:     generateLoadPath(tempFiles),
+				Loader:       testLoadOverrides,
+			}, "overrides", nil, log.NewNopLogger())
+			require.NoError(t, err)
+
+			err = services.StartAndAwaitRunning(context.Background(), manager)
+			require.ErrorContains(t, err, "reload period must be greater than 0")
+		})
+	}
+}

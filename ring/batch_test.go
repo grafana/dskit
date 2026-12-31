@@ -78,3 +78,28 @@ func executeScenario(bt batchTracker, scenarios []scenario) error {
 		return nil
 	}
 }
+
+type drainingBatchRing struct {
+	*Ring
+}
+
+func (r drainingBatchRing) ReplicationFactor() int {
+	// The last instance leaves after the initial size check, before the key lookup.
+	r.ringDesc = NewDesc()
+	return 1
+}
+
+func TestDoBatchWithOptions_RingEmptiesDuringSetup(t *testing.T) {
+	desc := NewDesc()
+	desc.Ingesters["last"] = InstanceDesc{Addr: "last"}
+	r := drainingBatchRing{&Ring{ringDesc: desc}}
+	cleanups := 0
+
+	err := DoBatchWithOptions(t.Context(), Write, r, []uint32{42}, func(InstanceDesc, []int) error {
+		t.Error("unexpected write to an empty ring")
+		return nil
+	}, DoBatchOptions{Cleanup: func() { cleanups++ }})
+
+	require.ErrorIs(t, err, ErrEmptyRing)
+	require.Equal(t, 1, cleanups)
+}

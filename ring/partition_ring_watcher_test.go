@@ -131,7 +131,7 @@ func TestPartitionRingWatcher_ShouldWatchUpdates(t *testing.T) {
 
 func assertPartitionRingWatcherMetrics(t *testing.T, reg prometheus.Gatherer, pending, active, inactive, maxID, maxDerivedID int) {
 	t.Helper()
-	assert.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(fmt.Sprintf(`
+	want := fmt.Sprintf(`
 		# HELP partition_ring_partitions Number of partitions by state in the partitions ring.
 		# TYPE partition_ring_partitions gauge
 		partition_ring_partitions{name="test",state="Pending"} %d
@@ -143,7 +143,12 @@ func assertPartitionRingWatcherMetrics(t *testing.T, reg prometheus.Gatherer, pe
 		# HELP partition_ring_max_derived_partition_id Highest partition ID using derived tokens in the ring, or -1 when none.
 		# TYPE partition_ring_max_derived_partition_id gauge
 		partition_ring_max_derived_partition_id{name="test"} %d
-	`, pending, active, inactive, maxID, maxDerivedID))))
+	`, pending, active, inactive, maxID, maxDerivedID)
+
+	// The watcher publishes the ring and notifies its delegate before updating metrics.
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.NoError(ct, testutil.GatherAndCompare(reg, strings.NewReader(want)))
+	}, time.Second, 10*time.Millisecond)
 }
 
 // Without a token generator, a derived partition cannot be resolved.

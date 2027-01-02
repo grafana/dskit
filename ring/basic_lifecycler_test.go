@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/atomic"
 
 	"github.com/grafana/dskit/kv"
 	"github.com/grafana/dskit/kv/consul"
@@ -621,6 +622,80 @@ func TestBasicLifecycler_StopWhileWaitingStableTokens(t *testing.T) {
 	}
 }
 
+func TestBasicLifecycler_StopWhileRegisteringInstance(t *testing.T) {
+	tests := map[string]struct {
+		writeCommitted        bool
+		keepInstanceInTheRing bool
+		expectedInTheRing     bool
+		expectedCASCalls      int32
+	}{
+		"should remove the instance if the write was committed but the client returned an error": {
+			writeCommitted:    true,
+			expectedInTheRing: false,
+			expectedCASCalls:  2,
+		},
+		"should keep the instance if the write was committed and the instance should be kept on shutdown": {
+			writeCommitted:        true,
+			keepInstanceInTheRing: true,
+			expectedInTheRing:     true,
+			expectedCASCalls:      1,
+		},
+		// Some KV clients (e.g. memberlist) wait until the KV is ready before running the CAS callback.
+		// The cleanup would wait for it too, but without a deadline.
+		"should not run the cleanup if no write was attempted": {
+			writeCommitted:    false,
+			expectedInTheRing: false,
+			expectedCASCalls:  1,
+		},
+	}
+
+	for testName, testData := range tests {
+		t.Run(testName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			store, closer := consul.NewInMemoryClient(GetCodec(), log.NewNopLogger(), nil)
+			t.Cleanup(func() { assert.NoError(t, closer.Close()) })
+
+			// The first CAS, registering the instance, doesn't return until the startup is cancelled.
+			casCalls := atomic.NewInt32(0)
+			registering := make(chan struct{})
+			client := &casInterceptorClient{Client: store, cas: func(ctx context.Context, key string, f func(in interface{}) (out interface{}, retry bool, err error)) error {
+				if casCalls.Inc() > 1 {
+					return store.CAS(ctx, key, f)
+				}
+
+				if testData.writeCommitted {
+					assert.NoError(t, store.CAS(ctx, key, f))
+				}
+				close(registering)
+				<-ctx.Done()
+				return ctx.Err()
+			}}
+
+			cfg := prepareBasicLifecyclerConfig()
+			cfg.KeepInstanceInTheRingOnShutdown = testData.keepInstanceInTheRing
+
+			lifecycler, err := NewBasicLifecycler(cfg, testRingName, testRingKey, client, &mockDelegate{}, log.NewNopLogger(), nil)
+			require.NoError(t, err)
+			require.NoError(t, lifecycler.StartAsync(context.Background()))
+
+			<-registering
+			_, ok := getInstanceFromStore(t, store, testInstanceID)
+			require.Equal(t, testData.writeCommitted, ok)
+
+			lifecycler.StopAsync()
+			require.ErrorIs(t, lifecycler.AwaitTerminated(ctx), context.Canceled)
+			require.Equal(t, services.Failed, lifecycler.State())
+
+			_, ok = getInstanceFromStore(t, store, testInstanceID)
+			assert.Equal(t, testData.expectedInTheRing, ok)
+			assert.Equal(t, testData.expectedCASCalls, casCalls.Load())
+			assert.False(t, lifecycler.IsRegistered())
+		})
+	}
+}
+
 func TestBasicLifecycler_updateInstance_ShouldAddInstanceToTheRingIfDoesNotExistEvenIfNotChanged(t *testing.T) {
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("readOnly=%t", readOnly), func(t *testing.T) {
@@ -742,6 +817,16 @@ func (m *mockDelegate) OnRingInstanceHeartbeat(lifecycler *BasicLifecycler, ring
 	if m.onHeartbeat != nil {
 		m.onHeartbeat(lifecycler, ringDesc, instanceDesc)
 	}
+}
+
+// casInterceptorClient is a kv.Client with a custom CAS implementation.
+type casInterceptorClient struct {
+	kv.Client
+	cas func(ctx context.Context, key string, f func(in interface{}) (out interface{}, retry bool, err error)) error
+}
+
+func (c *casInterceptorClient) CAS(ctx context.Context, key string, f func(in interface{}) (out interface{}, retry bool, err error)) error {
+	return c.cas(ctx, key, f)
 }
 
 func getInstanceFromStore(t *testing.T, store kv.Client, instanceID string) (InstanceDesc, bool) {

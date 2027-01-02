@@ -235,14 +235,7 @@ func (l *BasicLifecycler) starting(ctx context.Context) error {
 	// until tokens are "stable" within the ring.
 	if len(l.GetTokens()) > 0 && l.cfg.TokensObservePeriod > 0 {
 		if err := l.waitStableTokens(ctx, l.cfg.TokensObservePeriod); err != nil {
-			// The stopping function is not called when starting fails, so we
-			// need to remove the instance we've just registered here.
-			if !l.ShouldKeepInstanceInTheRingOnShutdown() {
-				if unregisterErr := l.unregisterInstance(context.Background()); unregisterErr != nil {
-					level.Warn(l.logger).Log("msg", "failed to unregister instance from the ring after failed startup", "ring", l.ringName, "err", unregisterErr)
-				}
-			}
-
+			l.unregisterInstanceAfterFailedStartup()
 			return errors.Wrap(err, "wait stable tokens in the ring")
 		}
 	}
@@ -320,8 +313,10 @@ heartbeatLoop:
 // depends on the OnRingInstanceRegister() delegate function.
 func (l *BasicLifecycler) registerInstance(ctx context.Context) error {
 	var instanceDesc InstanceDesc
+	writeAttempted := false
 
 	err := l.store.CAS(ctx, l.ringKey, func(in interface{}) (out interface{}, retry bool, err error) {
+		writeAttempted = true
 		ringDesc := GetOrCreateRingDesc(in)
 
 		var exists bool
@@ -361,6 +356,12 @@ func (l *BasicLifecycler) registerInstance(ctx context.Context) error {
 	})
 
 	if err != nil {
+		// If the context is cancelled while the write is in flight, the KV store may have committed
+		// it even if the client returned an error. Skip the cleanup if no write was attempted: there's
+		// nothing to remove, and the KV client may not be ready yet, in which case we would block on it.
+		if writeAttempted && ctx.Err() != nil {
+			l.unregisterInstanceAfterFailedStartup()
+		}
 		return err
 	}
 
@@ -471,6 +472,19 @@ func (l *BasicLifecycler) unregisterInstance(ctx context.Context) error {
 	l.metrics.tokensOwned.Set(0)
 	l.metrics.readOnly.Set(0)
 	return nil
+}
+
+// unregisterInstanceAfterFailedStartup removes the instance from the ring, unless it should be kept on shutdown.
+// The stopping function is not called when starting fails, so the cleanup has to be done while starting.
+func (l *BasicLifecycler) unregisterInstanceAfterFailedStartup() {
+	if l.ShouldKeepInstanceInTheRingOnShutdown() {
+		return
+	}
+
+	// The startup context may be already cancelled, so we can't use it here.
+	if err := l.unregisterInstance(context.Background()); err != nil {
+		level.Warn(l.logger).Log("msg", "failed to unregister instance from the ring after failed startup", "ring", l.ringName, "err", err)
+	}
 }
 
 func (l *BasicLifecycler) updateInstance(ctx context.Context, update func(*Desc, *InstanceDesc) bool) error {
